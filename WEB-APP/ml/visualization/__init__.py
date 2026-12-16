@@ -1,34 +1,31 @@
-import io
 import base64
+import inspect
+import io
+import threading
+
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import inspect
-import threading
 
 _plot_lock = threading.RLock()
 
-from .plot_generator import (
-    plot_fig2a as _plot_fig2a,
-    plot_fig2b as _plot_fig2b,
-    plot_fig2c as _plot_fig2c,
-)
-
 
 def _generate_plot(plot_func, *args, **kwargs):
+    # The home page and weighing calculator don't need pyplot or a font cache.
+    from matplotlib import pyplot as plt
+
     # Matplotlib has global state. Serialize rendering and suppress legacy disk
     # exports: web previews live in memory; only browser downloads persist.
     with _plot_lock:
         original_savefig = plt.savefig
         plt.savefig = lambda *a, **kw: None
         try:
-            return _render_plot(plot_func, *args, **kwargs)
+            return _render_plot(plt, plot_func, *args, **kwargs)
         finally:
             plt.savefig = original_savefig
 
 
-def _render_plot(plot_func, *args, **kwargs):
+def _render_plot(plt, plot_func, *args, **kwargs):
     dpi = kwargs.pop("dpi", 300)
     return_base64 = kwargs.pop("return_base64", True)
 
@@ -67,15 +64,18 @@ def _render_plot(plot_func, *args, **kwargs):
 
 
 def generate_fig2a(**kwargs):
-    return _generate_plot(_plot_fig2a, **kwargs)
+    from .plot_generator import plot_fig2a
+    return _generate_plot(plot_fig2a, **kwargs)
 
 
 def generate_fig2b(**kwargs):
-    return _generate_plot(_plot_fig2b, **kwargs)
+    from .plot_generator import plot_fig2b
+    return _generate_plot(plot_fig2b, **kwargs)
 
 
 def generate_fig2c(**kwargs):
-    return _generate_plot(_plot_fig2c, **kwargs)
+    from .plot_generator import plot_fig2c
+    return _generate_plot(plot_fig2c, **kwargs)
 
 
 def generate_fig4b(**kwargs):

@@ -6,7 +6,7 @@ from app.config import config
 from app.logging_config import setup_logging
 from app.services.models import ModelService
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 
 
 def create_app() -> Flask:
@@ -56,8 +56,8 @@ def create_app() -> Flask:
     @app.before_request
     def preload_default_model():
         nonlocal _preloaded
-        if request.blueprint in (recipes_bp.name, data_center_bp.name):
-            return  # Reference lookups need no model; plans resolve one only on request.
+        if request.endpoint == "core.health" or request.blueprint in (recipes_bp.name, data_center_bp.name):
+            return  # Status probes and data lookups must not load a model.
         if not _preloaded and ModelService.active() is None:
             ModelService.ensure_loaded("ET", config.PROJECT_ROOT)
             _preloaded = True

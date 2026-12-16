@@ -20,18 +20,19 @@ def test_web_plot_preview_does_not_export_files(tmp_path, monkeypatch):
     import pytest
     pytest.importorskip("matplotlib")
     from ml import visualization
+    from matplotlib import pyplot as plt
 
     def plot():
-        visualization.plt.figure()
-        visualization.plt.plot([0, 1], [1, 2])
-        visualization.plt.savefig(tmp_path / "unwanted.tif", dpi=600)
+        plt.figure()
+        plt.plot([0, 1], [1, 2])
+        plt.savefig(tmp_path / "unwanted.tif", dpi=600)
 
-    original = visualization.plt.savefig
+    original = plt.savefig
     result = visualization._generate_plot(plot, dpi=72)
     assert result["success"]
     assert result["image"]
     assert not list(tmp_path.iterdir())
-    assert visualization.plt.savefig is original
+    assert plt.savefig is original
 
 
 def test_paper_plots_render_with_matplotlib():

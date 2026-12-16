@@ -1,72 +1,70 @@
-# LMSC · 液态金属基合金超导工作台
+# WEB-APP
 
-**0.4.0** · Python 3.10+（推荐 3.12）
+**LMSC 0.4.1 · 液态金属基合金超导工作台**
 
-在本机按元素查找材料记录，把选定的配比换成逐份称量单，或用树模型比较候选合金的临界温度（Tc）。查记录和配样不需要模型；组成和预测都不能证明材料处于液态或具有超导性。
+查材料记录、设计配方无需模型。比较临界温度（Tc）使用本地模型。[仓库总览](../README.md)
 
 ## 快速开始
 
-在 `WEB-APP/` 目录打开终端。首次安装需要联网，之后只需运行启动脚本。
+在 `WEB-APP/` 打开终端。需要 Python 3.10+（推荐 3.12）；首次安装默认联网下载依赖。
 
-**macOS / Linux**
+<details>
+<summary>尚未下载？用 Git 稀疏检出工作台</summary>
+
+```sh
+git clone --depth 1 --filter=blob:none --sparse https://github.com/Deal23/LM-Alloy-Superconductor.git
+cd LM-Alloy-Superconductor
+git sparse-checkout set WEB-APP
+cd WEB-APP
+```
+
+</details>
+
+**macOS / Linux：安装并启动**
 
 ```bash
-./scripts/install.sh
-./scripts/start.sh
+bash scripts/install.sh --start
 ```
 
-**Windows（PowerShell；安装 Python 时将其加入 PATH）**
+**Windows PowerShell：安装并启动**
 
 ```powershell
-.\scripts\install.bat
-.\scripts\start.bat
+.\scripts\install.bat --start
 ```
 
-Windows 注册成功后，新开终端即可在任意目录运行 `lmsc`。已有同名命令不会被覆盖，此时在 `WEB-APP/` 运行 `.\scripts\start.bat`。
+- 只安装、不启动：省略 `--start`。
+- 跳过快捷命令注册：加 `--no-shortcut`；若同时启动，用 `--no-shortcut --start`。
+- 依赖只装进虚拟环境，不改系统 Python，无需 `sudo`。日常启动不用重装；依赖清单变化后重跑安装脚本。[系统前提、环境位置与可选 Excel 导入](docs/FILE_LOCATIONS.md#运行环境)
 
-浏览器默认打开 <http://127.0.0.1:5050>；`Ctrl+C` 停止。端口被占用时，在启动命令后加 `--port 8080`。环境默认在项目外，移动项目后需重新安装。[手动安装、环境路径与可选 Excel 依赖](docs/FILE_LOCATIONS.md#运行环境)
+### 日常启动
 
-## 从概览页开始
+注册成功后，在**任意目录**运行：
 
-### 查找已有材料记录
+- `lmsc`：启动并打开 <http://127.0.0.1:5050>。若该端口已运行同一项目副本，只重新打开页面。
+- `lmsc --no-browser`：启动但不打开浏览器。
+- `lmsc --port 8080`：端口被其他程序或另一份工作台占用时，指定空闲端口（如 8080），不会停止原服务。
+- `Ctrl+C`：在**运行服务的终端**按下，停止工作台。
 
-点「打开材料样本馆」，按元素和最低 Tc（K）筛选，默认查同时含 Ga、In 的记录，也可含其他元素。跨页可选最多 4 条，导出 [SVG 对照图](docs/ga-in-comparison.svg)或复制摘要，两者都附来源、单位和 CSV 行号。Tc 是记录值，不是预测值；同组成的不同记录分别保留。含 2–6 种元素的记录可点「以此配样」，带入该行的原子分数。
+### `lmsc` 不可用时
 
-### 从配比到实验称量单
+- **macOS / Linux 已注册，但 `~/.local/bin` 不在 PATH**：
+  - 直接运行 `~/.local/bin/lmsc`。
+  - 或在当前终端运行 `export PATH="$HOME/.local/bin:$PATH"`。需要长期生效时才将这行加入 shell 配置。
+- **Windows 已注册但找不到命令**：新开终端以读取用户 PATH。
+- **已有自定义或其他工具的 `lmsc`**：安装器不会覆盖它，请用项目内脚本。只有由本安装器管理的快捷命令才会更新到本次安装的目录。
+- **项目内脚本**：在 `WEB-APP/` 运行 `bash scripts/start.sh`（macOS / Linux）或 `.\scripts\start.bat`（Windows），无需注册。
 
-点「制定配样计划」，输入 2–6 种元素的质量百分比（wt.%）或原子百分比（at.%），合计 100%。可在余量元素所在行点「补余量」。选择**每份总质量**或**固定单个元素质量**，两种输入均为 0.000001–1,000,000 g。
+## 从概览页试用
 
-以 Ga 75 wt.%、In 25 wt.% 为基准，让 In 增减 2 个质量百分点，由 Ga 补足。两种质量条件下的每份用量如下：
+- **打开材料样本馆**：默认查同时含 Ga、In 的记录。按记录的最低 Tc（K）筛选，最多选 4 条导出 [SVG 对照图](docs/ga-in-comparison.svg)。
+- **制定配样计划**：输入 2–6 种元素的质量百分比（wt.%）或原子百分比（at.%），导出逐份称量单。[Ga–In–Sn 示例（CSV）](docs/ga-in-sn-weighing.csv) · [配比来源（第 2 行）](../JMaterSci_2025_60/data/inputs/alloy_prediction.csv)
+- **Ga–In 算例**（Ga / In = 75 / 25 wt.%）：
+  - 固定每份总质量 10.00 g：称 Ga 7.50 g、In 2.50 g。
+  - 固定每份 Ga 7.50 g，把 In 调到 27 wt.%：称 In 约 2.7740 g，总质量约 10.2740 g。
+- **快速预测 Tc**：输入化学式（如 `Nb3Sn`）。没有模型时，先点「模型与训练 → 训练默认 ET」。预测不能判定物态或超导性。[模型与结果](docs/FILE_LOCATIONS.md#模型与结果)
 
-| Ga / In（wt.%） | 每份总质量 10.00 g：Ga / In（g） | 每份固定 Ga 7.50 g：In / 总质量（g） |
-| --- | --- | --- |
-| 77 / 23 | 7.70 / 2.30 | 2.2403 / 9.7403 |
-| **75 / 25（基准）** | **7.50 / 2.50** | **2.50 / 10.00** |
-| 73 / 27 | 7.30 / 2.70 | 2.7740 / 10.2740 |
+## 数据与论文
 
-- **换算**：将各元素的 at.% 乘以对应的[原子量（periodictable 2.1.0）](utils/atomic_masses.csv)，再分别除以各项之和得到质量分数。固定元素时，每份总质量 = 固定克数 ÷ 该元素的质量分数。
-- **梯度**：步长 0.000001–100 个百分点，每侧 1–5 份；其余组分在所选基准上的百分比不变。含量超出 0–100%、固定元素占比为零或反算总量超上限的对照会跳过；基准不可行时需先改配方。
-- **对照记录**：「同体系数据参照」只找非零元素集合相同、原子百分比最近的记录，显示并列记录的 Tc 范围和示例行号，无匹配时会提示。
-
-勾选样品导出 CSV，一份一行：列出组成、总质量、计划克数；若固定元素，注明该元素及给定克数。预测后还带模型键、预测 Tc 和相对基准的温差。实际称量、实测 Tc、实验编号和备注留空。
-
-[Ga–In–Sn 示例称量单（CSV）](docs/ga-in-sn-weighing.csv)以[论文项目输入表第 2 行的 `alloy` 配比](../JMaterSci_2025_60/data/inputs/alloy_prediction.csv#L2)为基准：Ga / In / Sn = 67 / 20.5 / 12.5 wt.%，每份 10 g，In 改变 ±2 个质量百分点，Ga 补足。克数是名义值，不计纯度、损耗或同位素差异。
-
-### 按化学式比较 Tc
-
-在「快速预测 Tc」输入化学式（如 `Nb3Sn`）。没有本地模型时，展开「模型与训练」并点「训练默认 ET」（Extra-Trees）；自定义数据或参数用「训练模型」。批量预测一次最多 1,000 条，可导出 CSV。要在称量单中比较各份 Tc，模型须明确按原子分数训练且覆盖所用元素。
-
-- **内置表**：[LM-based-SC 冻结副本](data/README.md)含 12,290 条记录、81 个元素原子分数。`Tc_K` 为目标（K），`Tc` 是锝。模型限于不含 O/H 且至少含一种金属的组成。
-- **自定义表**：`formula,Tc`（Tc 单位 K）可含 O/H 或纯非金属；按原子分数训练，只预测训练特征覆盖的元素。
-
-训练和测试按行随机切分，两边可能出现相同组成，指标不代表对新组成的外推能力。[本地模型与结果解读](docs/FILE_LOCATIONS.md#模型与结果)
-
-## 更新与维护
-
-在侧栏「检查更新」。更新会覆盖本地程序修改、删除远端已移除的程序文件；先备份自己的改动。数据、模型和结果保留，依赖变化后需重跑安装脚本。[文件位置与更新迁移](docs/FILE_LOCATIONS.md) · [清理说明](docs/CLEANUP.md) · [开发指南](../CONTRIBUTING.md)
-
-## 引用与许可
-
-已发表研究：Chen Hua、Jing Liu，*Tree model machine learning to identify liquid metal-based alloy superconductor*，*Journal of Materials Science* **60**, 11857–11877 (2025)。[DOI: 10.1007/s10853-025-11121-z](https://doi.org/10.1007/s10853-025-11121-z) · [引用元数据](CITATION.cff)
-
-上述 DOI 标识论文。使用本工作台时，可另记软件版本或 Git 提交号。[仓库总览](../README.md) · [LM-based-SC 研究状态](../LM-based-SC/README.md) · [MIT 代码许可](LICENSE)；第三方数据与论文材料遵循各自许可。
+- [LM-based-SC](../LM-based-SC/README.md)：在研，尚未发表。公开代码按阶段更新，不代表最终结论。工作台的[内置数据副本](data/README.md)含 12,290 条记录。
+- [JMaterSci_2025_60](../JMaterSci_2025_60/README.md)：已发表论文的复现资料。Chen Hua、Jing Liu，*Journal of Materials Science*（2025）。[论文 DOI: 10.1007/s10853-025-11121-z](https://doi.org/10.1007/s10853-025-11121-z) · [引用元数据](CITATION.cff)
+- [文件位置与更新迁移](docs/FILE_LOCATIONS.md) · [开发指南](../CONTRIBUTING.md) · [MIT 代码许可](LICENSE)；第三方材料遵循各自许可。

@@ -15,7 +15,8 @@ spec.loader.exec_module(module)
 
 class VenvPathTests(unittest.TestCase):
     def test_default_is_outside_project(self):
-        with mock.patch.dict(os.environ, {}, clear=True):
+        home = str(Path.home())
+        with mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}, clear=True):
             path = module.venv_path()
         self.assertNotIn(script.parents[1], path.parents)
         self.assertEqual(path.parent.name, "venvs")

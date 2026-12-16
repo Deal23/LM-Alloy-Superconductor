@@ -57,6 +57,26 @@ def test_workspace_renders_without_models(client):
         assert client.get(src).status_code == 200
 
 
+def test_health_probe_does_not_load_a_model(monkeypatch):
+    monkeypatch.setattr(ModelService, "active", lambda: None)
+    monkeypatch.setattr(ModelService, "ensure_loaded", lambda *args: pytest.fail("unexpected model load"))
+    response = create_app().test_client().get('/api/health')
+    assert response.status_code == 200 and response.json['model_loaded'] is False
+
+
+def test_cold_start_does_not_initialize_plot_renderer(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    # A separate interpreter cannot inherit pyplot from earlier visualization tests.
+    code = ("from app import create_app; import sys; c = create_app().test_client(); "
+            "assert c.get('/').status_code == 200; assert 'matplotlib.pyplot' not in sys.modules")
+    subprocess.run([sys.executable, '-B', '-c', code], check=True, timeout=30,
+                   cwd=Path(__file__).resolve().parents[1],
+                   env={**os.environ, 'PROJECT_ROOT': str(tmp_path), 'MPLCONFIGDIR': str(tmp_path / 'mpl')})
+
+
 def test_first_weighing_request_does_not_load_a_model(monkeypatch):
     monkeypatch.setattr(ModelService, "ensure_loaded", lambda *args: pytest.fail("unexpected model load"))
     client = create_app().test_client()

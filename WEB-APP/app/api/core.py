@@ -18,6 +18,7 @@ from app.config import config
 from app.services.models import ModelService
 from app.services.tasks import TaskService
 from app.services.training import TrainingService
+from scripts.venv_path import APP_ID, checkout_id
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +110,8 @@ def health():
     model_files = any(f.endswith(".joblib") and not f.endswith("_feature.joblib") for f in os.listdir(model_dir)) if os.path.isdir(model_dir) else False
     data_files = os.path.exists(_default_data_path())
     return jsonify({
+        "app_id": APP_ID,
+        "checkout_id": checkout_id(),
         "status": "healthy" if active and data_files else "degraded",
         "model_loaded": active is not None,
         "model_files": model_files,

@@ -1,25 +1,49 @@
-# 液态金属基合金超导
+# 液态金属基合金超导 · LM-Alloy-Superconductor
 
-用化学组成研究合金的超导临界温度（Tc）：查找已有材料记录，用树模型比较候选配比，再把选定的配方换成实验称量单。
+从合金组成研究超导临界温度（Tc）：查材料记录、比较候选配方、设计实验样品。
 
-[使用 Web 工作台](WEB-APP/README.md#快速开始) · [查看论文与数据](JMaterSci_2025_60/) · [引用](#引用)
+## 项目组成
 
-## 仓库中的工作
+### [`WEB-APP`](WEB-APP/) · 本地研究工作台
 
-| 项目 | 已有内容 |
-| :--- | :--- |
-| [Web 工作台](WEB-APP/) | 面向配样实验：按元素查记录、设计对照组、比较预测 Tc。可按每份总质量或一个元素的已知质量导出称量单。[查看样表](WEB-APP/docs/ga-in-sn-weighing.csv) |
-| [2025 年论文资料](JMaterSci_2025_60/) | 已发表的树模型研究，包括 MDR 数据整理、候选合金筛选和 Ga–In–Sn 组成分析。[数据来源](JMaterSci_2025_60/docs/provenance/data.md)与[图表索引](JMaterSci_2025_60/docs/workflow.md)可回查论文结果。 |
-| [LM-based-SC](LM-based-SC/) | 在研的后续工作，目前公开了数据筛选、模型评估和组成搜索工具。该研究尚未发表；代码按阶段公开，不与研究进度实时同步，也不代表最终思路或结论。 |
+- **查记录**：按元素、最低 Tc 筛选材料，比较已有样本。
+- **做配样**：设计梯度对照；按总质量或单个元素质量导出[称量单](WEB-APP/docs/ga-in-sn-weighing.csv)。
+- **预测 Tc**：用本地模型比较候选配方。查记录和配样无需模型。
 
-## 快速开始
+### [`LM-based-SC`](LM-based-SC/) · 在研建模工具
 
-在 `WEB-APP/` 目录运行 `./scripts/install.sh` 和 `./scripts/start.sh`，浏览器将打开本地工作台。Windows 对应脚本为 `scripts\install.bat` 和 `scripts\start.bat`。查样本、换算配比和导出称量单无需训练模型。
+- **已有内容**：[数据筛选](LM-based-SC/data/README.md)、模型评估、组成搜索。
+- **研究状态**：正在进行，尚未发表。
+- **公开进度**：代码按阶段更新，可能滞后于研究。当前实现不代表最终思路或结论。
+
+### [`JMaterSci_2025_60`](JMaterSci_2025_60/) · 2025 年已发表研究
+
+- **研究内容**：树模型预测、合金筛选、Ga–In–Sn 组成分析。
+- **配套资料**：[MDR 数据来源](JMaterSci_2025_60/docs/provenance/data.md)、[脚本与论文图表索引](JMaterSci_2025_60/docs/workflow.md)。
+
+## 快速启动 Web 工作台
+
+准备 Python 3.10+（推荐 3.12）。克隆仓库或[下载 ZIP](https://github.com/Deal23/LM-Alloy-Superconductor/archive/refs/heads/main.zip) 解压，在**仓库根目录**运行：
+
+**macOS / Linux**
+
+```bash
+bash WEB-APP/scripts/install.sh --start
+```
+
+**Windows（PowerShell）**
+
+```powershell
+.\WEB-APP\scripts\install.bat --start
+```
+
+首次安装完成后会打开网页。以后在任意目录输入 **`lmsc`** 即可（Windows 新开终端）。快捷命令未注册或不在 PATH 时，见[启动说明](WEB-APP/README.md#快速开始)。
 
 ## 引用
 
-引用已发表的方法、数据分析或结果时，使用以下论文；使用仓库中的软件或阶段性代码时，可同时注明所用版本或提交号。
+Chen Hua, Jing Liu. *Tree model machine learning to identify liquid metal-based alloy superconductor*. **Journal of Materials Science** 60, 11857–11877 (2025). [DOI: 10.1007/s10853-025-11121-z](https://doi.org/10.1007/s10853-025-11121-z)
 
-Chen Hua, Jing Liu. *Tree model machine learning to identify liquid metal-based alloy superconductor*. **Journal of Materials Science** 60, 11857–11877 (2025). [DOI: 10.1007/s10853-025-11121-z](https://doi.org/10.1007/s10853-025-11121-z) · [引用元数据](CITATION.cff)
+- **论文方法与结果**：使用上述引文，或下载 [CITATION.cff](CITATION.cff)。
+- **软件与阶段性代码**：注明所用版本或 Git 提交号。
 
-[开发指南](CONTRIBUTING.md) · [MIT 代码许可](LICENSE)；第三方数据及论文材料遵循各自许可。
+[开发规范](CONTRIBUTING.md) · [MIT 代码许可](LICENSE)；第三方数据及论文材料遵循各自许可。

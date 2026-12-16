@@ -1,18 +1,27 @@
 # 开发规范
 
-## 项目边界
+## 改动范围
 
-- `JMaterSci_2025_60/` 保存论文复现和数据溯源；`LM-based-SC/` 负责材料建模；`WEB-APP/` 提供交互界面。各项目保持独立运行。
-- 按职责组织模块，复用现有入口和公共函数；新增文件应有明确用途，文档记录当前行为和必要的数据来源。
+- [`WEB-APP`](WEB-APP/)：本地工作台、安装与启动。终端命令是 `lmsc`。
+- [`LM-based-SC`](LM-based-SC/)：在研建模。命令入口是 `python -m lmsc`，与 Web 启动器不同。
+- [`JMaterSci_2025_60`](JMaterSci_2025_60/)：已发表研究。保留历史数据、结果和图表来源。
 
-## 数据与模型
+## 提交前
 
-- 保持输入数据来源、筛选规则、特征顺序和目标列可追溯。修改 LM-based SC 建模数据时，同时更新资产清单、测试和 Web 内置数据副本。
-- 将训练模型、用户数据和运行结果保存在项目约定的本地目录；不要提交凭据、虚拟环境、缓存或个人数据。
-- 记录实验配置、数据校验和、环境版本和评估划分；修改数据或模型后重新训练并评估。
+- 一次改动解决一个问题。行为变化补测试，命令变化改对应 README。
+- 数据：记录来源、单位、特征顺序和目标列。改冻结表时，同步校验清单与 Web 内置副本。
+- 模型：记录环境、数据划分和验证指标。数据或方法改变后重新评估。
+- 凭据、个人数据、训练模型、虚拟环境和运行产物不入库。
+- 在**改动的项目目录**、对应 Python 环境中验证。Web 后端测试另需 `pytest`；前端测试只需 Node.js。
 
-## 开发与验证
+  | 项目 | 验证命令 |
+  | --- | --- |
+  | `WEB-APP` | `python -B -m pytest -q`；`node --test` |
+  | `LM-based-SC` | `python -m lmsc verify`；`python -m lmsc test -q` |
+  | `JMaterSci_2025_60` | `python -m unittest discover -s tests -v` |
 
-- 代码遵循所在模块的命名和风格；添加或修改行为时同步更新测试及相关文档。
-- 分别在各项目目录运行测试：论文项目 `python -m unittest discover -s tests -v`，LM-based SC `python -m lmsc verify` 和 `python -m lmsc test -q`，Web 应用 `python -m pytest -q`。
-- 更新 Web 应用时，在完成测试后提高 `WEB-APP/app/__init__.py` 的版本号并推送默认分支；依赖变动需在文档中说明。
+## 发布 Web 版本
+
+1. 同步 `WEB-APP/app/__init__.py`、`WEB-APP/README.md`、`WEB-APP/CITATION.cff` 的版本号。
+2. 安装或启动有变更时，用临时用户目录验证首次安装、再次启动和同名命令保护。
+3. 检查 `git diff --check` 与提交范围；推送后核对 GitHub Actions。

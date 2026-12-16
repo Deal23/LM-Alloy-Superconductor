@@ -1,78 +1,77 @@
-# 文件与存储位置
+# WEB-APP 文件位置
 
-项目内路径相对于 `WEB-APP/`；运行时目录按需创建。
+以下项目内路径相对于 `WEB-APP/`；运行目录按需创建。[安装与启动](../README.md#快速开始)
 
 ## 项目文件
 
-| 路径 | 内容 |
-|---|---|
-| `run.py`、`app/` | Web 入口、API、服务与界面 |
-| `ml/`、`utils/` | 模型、预测、筛选、可视化与数据处理代码 |
-| `scripts/`、`tests/` | 安装启动脚本与测试 |
-| `requirements.txt` | Python 依赖清单 |
-| `data/superconductors.csv` | 默认建模数据，是 LM-based SC 建模表的副本 |
-| `utils/atomic_masses.csv` | 配样用的 `periodictable` 2.1.0 冻结原子量表；无标准原子量的元素取代表质量数 |
-| `data/uploads/` | 用户上传数据及 `datasets.json` 索引 |
-| `ml/models/` | 本地模型、特征、指标及训练元数据 |
-| `results/predictions/`、`results/phase/` | 筛选结果及成分图网格数据 |
-| `results/logs/` | 轮转应用日志 |
-| `logs/`、`results/` | 本地日志及运行结果 |
-| `.venv/`、`.venv-windows/` | 旧版项目内环境，不再使用；确认新环境正常后可删除 |
+| 路径 | 用途 |
+| --- | --- |
+| `run.py`、`app/` | 服务入口、API 与页面 |
+| `ml/`、`utils/` | 训练、预测、筛选与配方换算；`utils/atomic_masses.csv` 为冻结原子量表（periodictable 2.1.0） |
+| `scripts/install.*`、`scripts/start.*` | 安装和启动入口，共用 [scripts/bootstrap.py](../scripts/bootstrap.py)；基础依赖见 [requirements.txt](../requirements.txt) |
+| `data/superconductors.csv` | [LM-based-SC](../../LM-based-SC/README.md) 建模表的[冻结副本](../data/README.md)；无需相邻项目即可使用 |
+| `data/uploads/` | 上传的数据与 `datasets.json` 索引 |
+| `ml/models/` | 本地模型、特征列表、指标与训练元数据 |
+| `results/predictions/`、`results/phase/` | 筛选结果及任务日志、成分图预测网格 |
+| `results/logs/app.log` | 自动轮转的服务日志 |
+| 浏览器下载目录 | 导出的称量单、对照图等；称量单不写入训练集 |
 
 ## 运行环境
 
-每个项目路径使用独立的虚拟环境，默认位于项目和同步目录之外：
+需要 Python 3.10+（推荐 3.12）。
 
-- macOS / Linux：`~/.local/share/LMSC/venvs/<项目路径哈希>/`；运行 `python3 scripts/venv_path.py` 查看实际位置。
-- Windows：`%LOCALAPPDATA%\LMSC\venvs\<项目路径哈希>\`；运行 `python scripts\venv_path.py` 查看实际位置。
+- macOS / Linux：需要 Bash、`python3` 和可用的 `venv`、`ensurepip`。Debian / Ubuntu 默认 Python 的虚拟环境组件由 `python3-venv` 提供。
+- Windows：用 `py -3 --version` 或 `python --version` 查看版本。以下示例使用 `py -3`；若只有 `python` 在 PATH 中，用它替换即可。
+- 安装使用 pip，沿用本机的包索引与缓存。离线安装可指定与系统、Python 版本匹配的本地 wheel 目录（`PIP_NO_INDEX=1`、`PIP_FIND_LINKS`）。
 
-可用绝对路径 `LMSC_VENV_DIR` 指向其他非同步目录；安装、启动和注册命令时应使用相同设置。移动项目后重新安装，勿直接移动虚拟环境。Windows 安装脚本还会重新注册指向当前项目的 `lmsc` 启动命令，但不会覆盖其他同名程序。
+| 系统 | 默认虚拟环境（按项目路径区分） | 用户启动命令 |
+| --- | --- | --- |
+| macOS / Linux | `~/.local/share/LMSC/venvs/<路径哈希>/` | `~/.local/bin/lmsc` |
+| Windows | `%LOCALAPPDATA%\LMSC\venvs\<路径哈希>\` | `%LOCALAPPDATA%\LMSC\bin\lmsc.cmd` |
 
-**手动安装并启动（macOS / Linux）**：在 `WEB-APP/` 目录运行以下命令，无需激活环境。
+- 在 `WEB-APP/` 查看实际环境路径：`python3 scripts/venv_path.py`；Windows 用 `py -3 .\scripts\venv_path.py`。
+- 自定环境：将 `LMSC_VENV_DIR` 设为项目与同步目录之外的绝对路径，首次请指向空目录。安装与启动使用同一设置；移动项目后重新安装。
+
+**手动安装并启动（macOS / Linux，不注册命令）**
 
 ```bash
-VENV_DIR="$(python3 scripts/venv_path.py)"
-python3 -m venv "$VENV_DIR"
-"$VENV_DIR/bin/python" -m pip install -r requirements.txt
-"$VENV_DIR/bin/python" -B run.py
+VENV_DIR="$(python3 scripts/venv_path.py)" &&
+  python3 -m venv "$VENV_DIR" &&
+  "$VENV_DIR/bin/python" -m pip --require-virtualenv install -r requirements.txt &&
+  "$VENV_DIR/bin/python" -B run.py
 ```
 
-**可选 Excel 导入**：CSV 只需基础依赖。导入 `.xlsx` 时，在同一环境中安装 `openpyxl`，然后重启服务。
+**Excel 导入（可选）**：CSV 无需额外依赖。要导入 `.xlsx`，在 `WEB-APP/` 用同一环境安装 `openpyxl`，然后重启服务。
 
 ```bash
 # macOS / Linux
-"$(python3 scripts/venv_path.py)/bin/python" -m pip install 'openpyxl>=3.1.0'
+"$(python3 scripts/venv_path.py)/bin/python" -m pip --require-virtualenv install 'openpyxl>=3.1.0'
 ```
 
 ```powershell
-# Windows（PowerShell）
-$venvDir = python .\scripts\venv_path.py
-& "$venvDir\Scripts\python.exe" -m pip install 'openpyxl>=3.1.0'
+# Windows PowerShell
+$venvDir = py -3 .\scripts\venv_path.py
+& "$venvDir\Scripts\python.exe" -m pip --require-virtualenv install 'openpyxl>=3.1.0'
 ```
 
 ## 配置
 
-`app/config.py` 支持 `PROJECT_ROOT`、`MODEL_DIR`、`DATA_DIR`、`RESULTS_DIR`、`UPLOADS_DIR` 和 `SECRET_KEY`；`run.py` 支持 `PORT`。部分服务仍根据 `PROJECT_ROOT` 推导路径，单独修改目录变量不会迁移全部文件。服务默认只监听 `127.0.0.1`；仅在需要受信任的局域网访问时给启动命令加 `--host 0.0.0.0`。部署时应配置自己的 `SECRET_KEY`。
+- [run.py](../run.py) 默认仅监听 `127.0.0.1:5050`。`PORT` 可改默认端口；仅需向受信任的局域网开放时使用 `--host 0.0.0.0`。
+- [app/config.py](../app/config.py) 读取 `PROJECT_ROOT`、`MODEL_DIR`、`DATA_DIR`、`UPLOADS_DIR`、`RESULTS_DIR`。部分服务按 `PROJECT_ROOT` 定位，单改子目录变量不会迁移全部文件。
+- 部署时设置自己的 `SECRET_KEY`。
 
 ## 模型与结果
 
-- 使用已有模型：将**可信来源**的 `<模型键>.joblib` 和配套的 `<模型键>_feature.joblib` 放入 `ml/models/`，指标和元数据如有也应一起保留。使用与训练时相同的 scikit-learn 版本。旧模型沿用原输入编码和默认体系限制，称量单不为旧模型推断输入编码。
-- 训练任务：模型可在训练前命名，或在「本地模型」页重命名。进度按已完成的树数更新；切换页面不中断任务，刷新页面不自动恢复进度显示，重启服务会中止任务。
-- 解读预测：指标取自保存的验证结果，没有 R² 就不计算综合可靠度。评分不是实验成功概率，树间离散范围不是经校准的置信区间。
-- 「成分相图」可导出二元、三元及固定其他组分的多元切片（PNG、预测 CSV）。图中是预测 Tc，不代表物相稳定性；高分辨率网格可能耗时很长、占用数 GB 磁盘。
+- 导入模型时，只将可信的 `<模型键>.joblib` 和 `<模型键>_feature.joblib` 成对放入 `ml/models/`。保留配套指标与元数据，使用训练时的 scikit-learn 版本。
+- 自定义训练表使用 `formula,Tc`（Tc 单位 K）。称量单只用明确按原子分数训练、覆盖所用元素的模型预测。
+- 验证按行随机切分，同组成可能同时出现在训练集和测试集。指标不代表对新组成的外推表现；树间离散范围不是经校准的置信区间。
+- 成分图展示预测 Tc，不是物相稳定性图。高分辨率网格可能占用数 GB 磁盘。
 
 ## 更新与迁移
 
-在侧栏检查并确认安装更新。启动脚本或 `run.py` 会在更新后自动重启服务，其他运行方式需手动重启。依赖变化时，重新运行安装脚本。
+- 在侧栏点「检查更新」。先备份代码改动：更新会覆盖程序文件，删除远端已移除的程序文件；上传数据、模型、结果和环境会保留。
+- 用启动脚本或 `run.py` 运行的服务更新后会自动重启。若依赖有变，重新运行安装脚本。
+- 更新失败时尝试从临时备份恢复。若恢复失败，按报错给出的 `lmsc-recovery-` 路径取回文件。
+- 手动迁移：把新版解压到新目录，重新安装，再复制 `data/uploads/`（含索引）、`ml/models/` 和需要的 `results/` 文件。
 
-- **随程序同步**：`app/`、`ml/`（除 `ml/models/`）、`utils/`、`scripts/` 中的程序文件。本地修改会被覆盖，远端不存在的程序文件会被删除。根目录的入口、依赖清单和说明文件，以及内置示例图和示例称量单也会更新。请先备份本地代码改动。
-- **保留**：用户数据、模型、结果和环境；浏览器下载的个人称量单不受影响。临时备份放在系统临时目录下以 `lmsc-update-` 开头的子目录中，成功后清除，失败时尝试恢复；若恢复失败，查看报错中的 `lmsc-recovery-` 路径。
-- **手动迁移**：无法在线更新时，可将新版 ZIP 解压到新目录，重新安装环境，再迁移 `data/uploads/`（包括索引）、`ml/models/` 和需要的 `results/` 文件，不覆盖新版程序。
-
-## 浏览器与缓存
-
-浏览器管理导出文件的下载位置，并在 localStorage 中保存主题。单点、批量预测和配样勾选在当前页面内使用；称量单保存到浏览器下载位置，不写入模型或训练集。后台任务状态保存在服务进程内存。日志、`__pycache__/` 和 `.pytest_cache/` 可在停止服务后清理；pip 等工具的用户级缓存由各工具管理。详见[清理说明](CLEANUP.md)。
-
-## 开发验证
-
-在 `WEB-APP/` 目录、已安装项目依赖和 `pytest` 的环境中运行 `python -B -m pytest -q -p no:cacheprovider`。如有 Node.js，运行 `node --test tests/*.test.cjs` 检查前端逻辑，无需安装 npm 依赖。发布时同步 `app/__init__.py`、[工作台 README](../README.md) 和 [CITATION.cff](../CITATION.cff) 的 Web 版本号；参见[仓库开发指南](../../CONTRIBUTING.md)。
+[浏览器存储与缓存清理](CLEANUP.md) · [开发与验证](../../CONTRIBUTING.md)
