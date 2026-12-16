@@ -48,7 +48,8 @@ def test_workspace_renders_without_models(client):
             "theme-toggle", "image-dialog", "sidebar-backdrop", "viz-elements"} <= set(parser.ids)
     assert {"nav-explore", "section-explore", "sample-search", "sample-cards",
             "sample-board", "sample-export", "sample-to-batch"} <= set(parser.ids)
-    assert {"nav-recipes", "section-recipes"} <= set(parser.ids)
+    assert {"nav-recipes", "section-recipes", "recipe-mass-mode", "recipe-fixed-element", "recipe-fixed-mass",
+            "dashboard-tools", "quick-heading"} <= set(parser.ids)
     assert [src.split("?")[0] for src in parser.scripts] == [
         "/static/sample-report.js", "/static/sample-atlas.js", "/static/recipe-sheet.js",
         "/static/recipe-reference.js", "/static/recipe-planner.js", "/static/app.js"]
@@ -280,7 +281,8 @@ def test_builtin_dataset_details_are_read_only_and_paginated(client):
 
 
 @pytest.mark.parametrize("path", ["/static/app.js", "/static/style.css", "/static/sample-atlas.css",
-                                  "/static/atlas-grid.svg", "/static/recipe-planner.css", "/workflow"])
+                                  "/static/atlas-grid.svg", "/static/recipe-planner.css", "/static/workspace.css",
+                                  "/static/alloy-surface.svg", "/static/workspace-icons.svg", "/workflow"])
 def test_workspace_assets_and_legacy_route(client, path):
     assert client.get(path).status_code == 200
 

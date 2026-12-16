@@ -9,6 +9,7 @@
 .recipe-presets .atlas-chip { min-height: 32px; }
 .recipe-source { margin: 10px 0 16px; padding-inline-start: 10px; border-inline-start: 3px solid var(--border); overflow-wrap: anywhere; }
 #recipe-source, #recipe-sheet-heading { scroll-margin-block-start: 94px; }
+#recipe-fixed-hint { margin-top: 10px; font-size: .9rem; color: var(--text); }
 .recipe-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .recipe-workspace select, .recipe-workspace input[type="number"] { min-width: 0; padding-inline: 8px; }
 .recipe-component-head, .recipe-component { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1fr) 78px; align-items: center; gap: 8px; }
@@ -33,7 +34,7 @@
 .recipe-placeholder { padding: 20px 12px; border: 1px dashed var(--border); border-radius: 8px; background: var(--surface-2); font-size: .85rem; color: var(--muted); }
 #recipe-skipped { margin-top: 8px; color: var(--warning); }
 .recipe-table-scroll { overflow-x: auto; overscroll-behavior-x: contain; margin-top: 14px; }
-#recipe-table { width: 100%; border-collapse: collapse; font-size: .84rem; text-align: right; }
+#recipe-table { width: 100%; border-collapse: collapse; font-size: .94rem; text-align: right; }
 #recipe-table th, #recipe-table td { padding: 8px 6px; white-space: nowrap; }
 #recipe-table thead { background: var(--surface-2); color: var(--muted); font-size: .75rem; }
 #recipe-table th { font-weight: 600; }

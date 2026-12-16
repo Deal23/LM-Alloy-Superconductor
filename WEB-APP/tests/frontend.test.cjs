@@ -87,9 +87,24 @@ test('missing validation metrics are not rendered as a zero reliability score', 
   assert.match(html, /1\.2/);
   assert.match(html, /未评估/);
   assert.doesNotMatch(html, /role="meter"|badge-danger/);
+  assert.match(html, /<details[^>]*><summary>查看预测依据<\/summary>/);
   run(`renderPredictionResult({formula:'Ga', predicted_tc:1.2, reliability:{level:'低', score:0}})`);
   html = elements.get('predict-result').innerHTML;
   assert.match(html, /aria-valuenow="0"/);
+});
+
+test('model details open an accessible dialog without a second request', () => {
+  const { run, elements } = createContext();
+  run(`$('model-dialog').dataset = {}; $('model-dialog').showModal = function () { this.shown = true; };
+    state.models = [{key:'chosen', name:'实验模型', metrics:{R2:0, RMSE:1.2}, hyperparameters:{trees:'<kept as text>'}}];
+    showModelDetails('chosen')`);
+  assert.equal(elements.get('model-dialog').shown, true);
+  assert.equal(elements.get('model-dialog').dataset.key, 'chosen');
+  assert.equal(elements.get('model-dialog-title').textContent, '实验模型');
+  const body = elements.get('model-dialog-body').innerHTML;
+  assert.match(body, /class="num">0<\//);
+  assert.match(body, /<details[^>]*><summary>训练参数与来源/);
+  assert.match(body, /&lt;kept as text&gt;/);
 });
 
 test('dataset description renders markdown safely', () => {

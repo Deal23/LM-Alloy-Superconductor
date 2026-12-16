@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="500" height="300" viewBox="0 0 500 300" aria-hidden="true" focusable="false">
+  <defs>
+    <clipPath id="pool">
+      <path d="M86 172c0-25 25-45 55-49 26-4 42 4 66-8 28-14 39-40 70-50 32-10 57 4 79 22 17 14 33 14 52 17 30 5 49 20 48 42-1 26-30 45-63 51-30 6-47 2-75 15-34 16-58 28-96 24-34-3-48-13-75-15-38-3-61-22-61-49Z"/>
+    </clipPath>
+    <radialGradient id="contact">
+      <stop stop-color="#061c1c" stop-opacity=".76"/>
+      <stop offset=".66" stop-color="#092322" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#092322" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="metal" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" fx="-.17" fy="-.16" gradientTransform="matrix(217 -37 27 158 257 81)">
+      <stop stop-color="#d4ddd4"/>
+      <stop offset=".48" stop-color="#a6bab0"/>
+      <stop offset=".66" stop-color="#809d90"/>
+      <stop offset=".76" stop-color="#587c70"/>
+      <stop offset=".87" stop-color="#2e504b"/>
+      <stop offset=".95" stop-color="#193735"/>
+      <stop offset="1" stop-color="#45645d"/>
+    </radialGradient>
+    <radialGradient id="ceiling" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" fx="-.28" fy="-.16" gradientTransform="matrix(245 -72 38 104 230 89)">
+      <stop stop-color="#e5e7de"/>
+      <stop offset=".38" stop-color="#c9d1c9"/>
+      <stop offset=".65" stop-color="#91a59d"/>
+      <stop offset=".76" stop-color="#798f87"/>
+      <stop offset=".84" stop-color="#c0cec2"/>
+      <stop offset=".89" stop-color="#d4ddd1"/>
+      <stop offset="1" stop-color="#729185"/>
+    </radialGradient>
+    <linearGradient id="strip" gradientUnits="userSpaceOnUse" x1="92" y1="168" x2="323" y2="74">
+      <stop stop-color="#d7e1d6" stop-opacity="0"/>
+      <stop offset=".26" stop-color="#eeefe6" stop-opacity=".72"/>
+      <stop offset=".53" stop-color="#f5f3e9"/>
+      <stop offset=".81" stop-color="#e0e6da" stop-opacity=".73"/>
+      <stop offset="1" stop-color="#d2ded3" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="turn" gradientUnits="userSpaceOnUse" x1="88" y1="191" x2="455" y2="152">
+      <stop stop-color="#47635d"/>
+      <stop offset=".13" stop-color="#a0b5a8"/>
+      <stop offset=".34" stop-color="#526f65"/>
+      <stop offset=".48" stop-color="#203e3a"/>
+      <stop offset=".74" stop-color="#6c887c"/>
+      <stop offset=".87" stop-color="#a2b8aa"/>
+      <stop offset="1" stop-color="#375851"/>
+    </linearGradient>
+    <radialGradient id="bead" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="matrix(14 -3 2 9 412 216)">
+      <stop stop-color="#d9dfd4"/>
+      <stop offset=".53" stop-color="#a0b4a8"/>
+      <stop offset=".65" stop-color="#ccd6ca"/>
+      <stop offset=".84" stop-color="#49695e"/>
+      <stop offset=".94" stop-color="#23433e"/>
+      <stop offset="1" stop-color="#718c7f"/>
+    </radialGradient>
+  </defs>
+  <g fill="url(#contact)">
+    <ellipse cx="277" cy="205" rx="193" ry="44" transform="rotate(-8 277 205)"/>
+    <ellipse cx="417" cy="225" rx="16" ry="4"/>
+  </g>
+  <g clip-path="url(#pool)">
+    <path d="M80 56h380v185H80z" fill="url(#metal)"/>
+    <path d="M80 54h384v84c-26-13-46-7-72 1-34 10-49-1-75-9-29-9-50 3-78 23-34 24-63 36-101 33-26-2-44-10-58-20Z" fill="url(#ceiling)"/>
+    <path d="M87 171c11-24 35-36 64-38 30-2 48-3 69-19 24-18 37-37 62-43 17-4 32-1 45 7-22-9-43-4-62 12-25 21-39 46-75 56-36 10-76 1-103 25Z" fill="url(#strip)"/>
+    <path d="M84 164c4 30 27 43 60 46 34 3 48 15 81 17 36 2 61-11 92-25 32-14 54-8 84-18 26-9 45-23 59-49v109H84Z" fill="url(#turn)"/>
+  </g>
+  <path d="M403 221c0-5 5-9 12-9 5-1 11 2 12 6 1 5-6 8-13 8-6 0-11-2-11-5Z" fill="url(#bead)"/>
+</svg>

@@ -1,14 +1,13 @@
 cff-version: 1.2.0
-message: "If this repository is helpful for your research, please cite the associated article."
-title: "LM-Alloy-Superconductor"
-version: 0.1.0
+message: "The article below is the published research associated with this workbench."
+title: "LMSC — Liquid Metal Alloy Superconductor Workbench"
+version: 0.4.0
 authors:
   - family-names: Hua
     given-names: Chen
   - family-names: Liu
     given-names: Jing
-doi: 10.1007/s10853-025-11121-z
-url: "https://github.com/Deal23/LM-Alloy-Superconductor"
+url: "https://github.com/Deal23/LM-Alloy-Superconductor/tree/main/WEB-APP"
 preferred-citation:
   type: article
   title: "Tree model machine learning to identify liquid metal-based alloy superconductor"

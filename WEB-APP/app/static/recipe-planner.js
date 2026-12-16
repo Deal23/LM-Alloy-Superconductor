@@ -3,6 +3,8 @@ const RecipePlanner = (() => {
   const el = name => $(`recipe-${name}`);
   const unit = { wt: '质量百分比（wt%）', at: '原子百分比（at%）' };
   const near100 = n => Math.abs(n - 100) <= 1e-6;
+  const massInRange = n => Number.isFinite(n) && n >= 1e-6 && n <= 1e6;
+  const fixedMode = () => el('mass-mode').value === 'component';
   // Significant digits (rather than fixed decimal places) preserve non-zero trace masses.
   const fmt = (n, digits = 6) => String(Number(n.toPrecision(digits)));
   const signed = n => (n > 0 ? '+' : '') + fmt(n);
@@ -37,6 +39,20 @@ const RecipePlanner = (() => {
   function option(value, label, selected = false, disabled = false) {
     return `<option value="${escapeHtml(value)}"${selected ? ' selected' : ''}${disabled ? ' disabled' : ''}>${escapeHtml(label)}</option>`;
   }
+  function showMassFields() {
+    const fixed = fixedMode();
+    el('total-mass-field').hidden = el('mass').disabled = fixed;
+    el('fixed-element-field').hidden = el('fixed-element').disabled = !fixed;
+    el('fixed-mass-field').hidden = el('fixed-mass').disabled = !fixed;
+    el('fixed-hint').hidden = !fixed;
+  }
+  function fixedChoices(symbols) {
+    const select = el('fixed-element'), previous = select.value;
+    select.innerHTML = option('', '选择固定元素') + symbols.map(s => option(s, s)).join('');
+    // Bind the constraint to a symbol, never a row number or the next available option.
+    select.value = symbols.includes(previous) ? previous : '';
+    if (previous && !select.value && fixedMode()) note('status', `固定元素 ${previous} 已不在配方中，请重新选择。`);
+  }
   function sweepChoices(vary = el('vary').value, balance = el('balance').value) {
     const symbols = components.map(c => c.element).filter(Boolean);
     vary = symbols.includes(vary) ? vary : symbols[1] || symbols[0] || '';
@@ -63,14 +79,25 @@ const RecipePlanner = (() => {
           <button type="button" id="recipe-remove-${i}" data-recipe-remove="${i}" class="btn btn-secondary btn-sm recipe-remove" title="移除此组分" aria-label="移除第 ${i + 1} 个组分"${components.length <= 2 ? ' disabled' : ''}>×</button></span>
       </div>`;
     }).join('');
+    fixedChoices(used);
     sweepChoices(vary, balance);
     updateTotal();
   }
 
   function invalid(field, message) { throw Object.assign(new Error(message), { field }); }
+  function readGrams(field, label) {
+    const grams = Number(el(field).value);
+    if (!massInRange(grams)) invalid(field, `${label}应在 0.000001 至 1000000 g 之间。`);
+    return grams;
+  }
+  function massConstraint(parts) {
+    if (!fixedMode()) return { sample_mass_g: readGrams('mass', '每份总质量') };
+    const element = el('fixed-element').value, i = parts.findIndex(c => c.element === element);
+    if (i < 0) invalid('fixed-element', '请选择当前配方中的固定元素。');
+    if (parts[i].percent === 0) invalid(`percent-${i}`, `固定元素 ${element} 的基准含量必须大于 0。`);
+    return { fixed_component: { element, mass_g: readGrams('fixed-mass', '每份固定元素质量') } };
+  }
   function payload(withSweep) {
-    const mass = Number(el('mass').value);
-    if (!Number.isFinite(mass) || mass < 1e-6 || mass > 1e6) invalid('mass', '每份总质量应在 0.000001 至 1000000 g 之间。');
     const parts = components.map(({element, percent}, i) => {
       if (!options.elements.includes(element)) invalid(`element-${i}`, `请选择第 ${i + 1} 个组分的可用元素。`);
       if (components.slice(0, i).some(c => c.element === element)) invalid(`element-${i}`, '各组分不能重复使用同一元素。');
@@ -78,6 +105,8 @@ const RecipePlanner = (() => {
       if (percent === '' || !Number.isFinite(n) || n < 0 || n > 100) invalid(`percent-${i}`, `请填写 ${element} 的${unit[basis]}，范围为 0–100。`);
       return { element, percent: n };
     });
+    // Unit conversion needs only the composition; it must work before a mass is entered.
+    const target = withSweep ? massConstraint(parts) : {sample_mass_g: 1};
     if (!near100(parts.reduce((sum, c) => sum + c.percent, 0))) invalid('percent-0', `组分必须合计 100 ${basis}%，请调整基准。`);
     let sweep = null;
     if (withSweep && el('sweep').checked) {
@@ -88,18 +117,51 @@ const RecipePlanner = (() => {
       if (!Number.isInteger(each_side) || each_side < 1 || each_side > 5) invalid('each-side', '每侧份数必须是 1–5 的整数。');
       sweep = { vary, balance, step, each_side };
     }
-    return { basis, sample_mass_g: mass, components: parts, sweep };
+    return { basis, ...target, components: parts, sweep };
   }
-  function checkPlan(plan, request) {
-    const symbols = request.components.map(c => c.element);
-    const validRow = r => Number.isInteger(r.offset) && Number.isFinite(r.delta_pct) &&
-      (request.model_key ? Number.isFinite(r.predicted_tc_k) && r.predicted_tc_k >= 0 : r.predicted_tc_k === null) &&
-      r.components?.length === symbols.length && r.components.every((c, i) => c.element === symbols[i] &&
-        [c.wt_pct, c.at_pct, c.mass_g].every(n => Number.isFinite(n) && n >= 0));
-    if (plan?.basis !== request.basis || plan.sample_mass_g !== request.sample_mass_g || plan.model?.key !== request.model_key ||
-        plan.elements?.join(',') !== symbols.join(',') || !Array.isArray(plan.rows) || !plan.rows.every(validRow) ||
-        !plan.rows.some(r => r.offset === 0) || new Set(plan.rows.map(r => r.offset)).size !== plan.rows.length ||
-        !Number.isInteger(plan.skipped) || plan.skipped < 0) throw new Error('服务返回的称量单不完整或与请求不符。');
+  function checkPlan(plan, request, original) {
+    const {basis, components: parts, sweep, fixed_component: fixed, model_key} = request;
+    const sides = sweep?.each_side ?? 0;
+    const check = ok => { if (!ok) throw new Error('服务返回的称量单不完整或与请求不符。'); };
+    // Relative tolerance in grams: a nonzero trace mass must not be mistaken for zero.
+    const sameMass = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 1e-12 * Math.max(a, b);
+    check(plan?.basis === basis && plan.sample_mass_g === (request.sample_mass_g ?? null));
+    check(fixed ? plan.fixed_component?.element === fixed.element && plan.fixed_component.mass_g === fixed.mass_g : plan.fixed_component === null);
+    check(sweep ? ['vary', 'balance', 'step', 'each_side'].every(k => plan.sweep?.[k] === sweep[k]) : plan.sweep === null);
+    check(model_key ? plan.model?.key === model_key && typeof plan.model.name === 'string' && plan.model.name.trim() : plan.model === null);
+    check(Array.isArray(plan.elements) && plan.elements.length === parts.length && parts.every((p, i) => p.element === plan.elements[i]));
+    check(Array.isArray(plan.rows) && plan.rows.some(r => r?.offset === 0) &&
+      Number.isInteger(plan.skipped) && plan.skipped >= 0 && plan.skipped + plan.rows.length === 2 * sides + 1 &&
+      Number.isInteger(plan.skipped_mass) && plan.skipped_mass >= 0 && plan.skipped_mass <= (fixed ? plan.skipped : 0));
+    let previous = -sides - 1;
+    for (const r of plan.rows) {
+      check(Number.isInteger(r?.offset) && r.offset > previous && r.offset <= sides && r.delta_pct === r.offset * (sweep?.step ?? 0));
+      previous = r.offset;
+      check(massInRange(r.sample_mass_g) && (fixed || r.sample_mass_g === request.sample_mass_g));
+      check(model_key ? Number.isFinite(r.predicted_tc_k) && r.predicted_tc_k >= 0 : r.predicted_tc_k === null);
+      check(Array.isArray(r.components) && r.components.length === parts.length);
+      let wt = 0, at = 0, grams = 0;
+      for (const [i, c] of r.components.entries()) {
+        const {element, percent} = parts[i];
+        check(c?.element === element && [c.wt_pct, c.at_pct].every(n => Number.isFinite(n) && n >= 0 && n <= 100));
+        // The service may absorb up to 1e-6 percentage points of input-sum roundoff.
+        const shift = element === sweep?.vary ? r.delta_pct : element === sweep?.balance ? -r.delta_pct : 0;
+        check(Math.abs(c[`${basis}_pct`] - (percent + shift)) <= 1e-6 + 1e-12);
+        // Match the service's multiplication order so representable trace grams aren't lost.
+        const gramsAtPct = fixed ? r.sample_mass_g * c.wt_pct / 100 : r.sample_mass_g * (c.wt_pct / 100);
+        check(c.mass_g >= 0 && sameMass(c.mass_g, gramsAtPct));
+        if (element === fixed?.element) check(c.mass_g === fixed.mass_g); // This input is echoed, not derived.
+        wt += c.wt_pct; at += c.at_pct; grams += c.mass_g;
+      }
+      check(near100(wt) && near100(at) && sameMass(grams, r.sample_mass_g));
+    }
+    // Prediction may add Tc, but must never replace the weights or renumber the selected specimens.
+    if (original && (plan.skipped_mass !== original.skipped_mass || plan.rows.length !== original.rows.length ||
+        !plan.rows.every((r, i) => {
+          const old = original.rows[i];
+          return r.offset === old.offset && r.sample_mass_g === old.sample_mass_g && r.components.every((c, j) =>
+            ['wt_pct', 'at_pct', 'mass_g'].every(k => c[k] === old.components[j][k]));
+        }))) throw new Error('预测返回的配方或称量与原单不一致。');
   }
 
   function selection() {
@@ -107,7 +169,7 @@ const RecipePlanner = (() => {
     const rows = plan.rows.filter(r => sheet.selected.has(r.offset));
     const masses = new Map(plan.elements.map(s => [s, 0]));
     for (const row of rows) for (const c of row.components) masses.set(c.element, masses.get(c.element) + c.mass_g);
-    const total = [...masses.values()].reduce((a, b) => a + b, 0);
+    const total = rows.reduce((sum, r) => sum + r.sample_mass_g, 0);
     el('selection').textContent = `已选 ${rows.length} / ${plan.rows.length} 份 · 共 ${fmt(total)} g`;
     el('totals').textContent = rows.length ? [...masses].map(([s, g]) => `${s} ${fmt(g)} g`).join(' · ') : '请勾选需要配制的份数。';
     el('select-all').checked = rows.length === plan.rows.length;
@@ -124,24 +186,30 @@ const RecipePlanner = (() => {
     el('result').hidden = !plan;
     el('jump').hidden = !plan;
     if (!plan) {
-      el('count').textContent = el('table').innerHTML = '';
+      el('table').innerHTML = '';
+      for (const name of ['count', 'summary', 'skipped', 'selection', 'totals']) el(name).textContent = '';
+      el('skipped').hidden = true;
       controls();
       return;
     }
-    const sweep = plan.sweep ?? sheet.request.sweep;
-    el('count').textContent = `${plan.rows.length} 份 · 每份 ${fmt(plan.sample_mass_g)} g`;
-    el('summary').textContent = `基准：${unit[plan.basis]}${sweep ? ` · ${sweep.vary} 每步 ${fmt(sweep.step)} 个百分点，${sweep.balance} 反向补偿` : ' · 仅基准'}。${plan.model ? `预测模型：${plan.model.name}。` : '未预测 Tc。'}`;
+    const {sweep, fixed_component: fixed} = plan;
+    const target = fixed ? `每份固定 ${fixed.element} ${fmt(fixed.mass_g)} g` : `每份 ${fmt(plan.sample_mass_g)} g`;
+    el('count').textContent = `${plan.rows.length} 份 · ${target}`;
+    el('summary').textContent = `${plan.basis}% 基准${sweep ? ` · ${sweep.vary} 每步 ${fmt(sweep.step)} 个百分点，${sweep.balance} 反向补偿` : ' · 无梯度'}${plan.model ? ` · 预测模型：${plan.model.name}` : ''}`;
+    const reasons = [], rangeCount = plan.skipped - plan.skipped_mass;
+    if (rangeCount) reasons.push(`${rangeCount} 份超出比例范围`);
+    if (plan.skipped_mass) reasons.push(`${plan.skipped_mass} 份的 ${fixed.element} 含量为 0 或总质量超过 1000000 g`);
     el('skipped').hidden = !plan.skipped;
-    el('skipped').textContent = plan.skipped ? `已跳过 ${plan.skipped} 份超出比例范围的梯度。` : '';
+    el('skipped').textContent = plan.skipped ? `已跳过 ${plan.skipped} 份梯度：${reasons.join('；')}。` : '';
     const baseTc = plan.rows.find(r => r.offset === 0).predicted_tc_k;
     const groups = plan.rows.map((r, i) => {
       const code = `S${String(i + 1).padStart(2, '0')}`, span = r.components.length;
       const delta = r.offset === 0 ? '基准' : `${escapeHtml(sweep.vary)} ${signed(r.delta_pct)} 点`;
       const tc = r.predicted_tc_k;
-      const reading = !plan.model ? '' : `<small>预测 Tc：${tc === null ? '未返回' : `${fmt(tc)} K`}</small>` +
-        (tc !== null && baseTc !== null ? `<small>ΔTc：${signed(tc - baseTc)} K</small>` : '');
+      const total = fixed ? `<small>总质量：${fmt(r.sample_mass_g)} g</small>` : '';
+      const reading = !plan.model ? '' : `<small>预测 Tc：${fmt(tc)} K</small><small>ΔTc：${signed(tc - baseTc)} K</small>`;
       const portion = `<td rowspan="${span}" class="recipe-check"><label><input id="recipe-pick-${r.offset}" type="checkbox" data-recipe-offset="${r.offset}" aria-label="选择 ${code} ${delta}"${sheet.selected.has(r.offset) ? ' checked' : ''}></label></td>
-        <th scope="rowgroup" rowspan="${span}" class="recipe-portion">${code}<small>${delta}</small>${reading}</th>`;
+        <th scope="rowgroup" rowspan="${span}" class="recipe-portion">${code}<small>${delta}</small>${total}${reading}</th>`;
       return `<tbody${r.offset === 0 ? ' class="recipe-baseline"' : ''}>${r.components.map((c, j) => `<tr>${j === 0 ? portion : ''}<th scope="row">${escapeHtml(c.element)}</th><td>${fmt(c.wt_pct)}</td><td>${fmt(c.at_pct)}</td><td>${fmt(c.mass_g)}</td></tr>`).join('')}</tbody>`;
     });
     el('table').innerHTML = `<caption class="recipe-sr-only">各份相对基准的变化（百分点）、质量百分比、原子百分比和各元素称量克数</caption><thead><tr><th scope="col" class="recipe-check"><label><input type="checkbox" id="recipe-select-all" aria-label="全选或取消选择所有份"></label></th><th scope="col" class="recipe-portion">样号 / 变化</th><th scope="col">元素</th><th scope="col">wt%</th><th scope="col">at%</th><th scope="col">称量（g）</th></tr></thead>${groups.join('')}`;
@@ -174,7 +242,7 @@ const RecipePlanner = (() => {
       const data = await fetchJson('/api/recipes/plan', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(request), timeout: predict ? 120000 : 30000 });
       if (id !== jobId) return; // Inputs or model changed while the service was working.
-      checkPlan(data, request);
+      checkPlan(data, request, predict ? sheet.base : null);
       if (convert) {
         const base = data.rows.find(r => r.offset === 0);
         components = base.components.map(c => ({ element: c.element, percent: c[`${nextBasis}_pct`] }));
@@ -184,9 +252,8 @@ const RecipePlanner = (() => {
         renderComponents();
         note(status, `已换算为${unit[basis]}。旧梯度已关闭，请按新基准生成称量单。`);
       } else if (predict) {
-        if (data.rows.map(r => r.offset).join() !== sheet.base.rows.map(r => r.offset).join()) throw new Error('模型返回的样号与称量单不一致。');
         sheet.prediction = data;
-        note(status, 'ΔTc 为同一模型相对基准的预测温差，不代表统计显著性或实验成功。');
+        note(status, '预测已完成。');
       } else {
         sheet = { request, source, base: data, prediction: null, selected: new Set(data.rows.map(r => r.offset)) };
         note(status, '称量单已生成。');
@@ -194,19 +261,22 @@ const RecipePlanner = (() => {
       }
     } catch (error) {
       if (id !== jobId) return;
-      const hint = predict ? '已保留无预测的称量单，可换模型重试。' : convert ? `仍为${unit[basis]}，请检查输入后重新切换。` : '检查后可重新生成。';
-      note(status, `${error.message} ${hint}`, true);
+      const hint = predict ? ' 已保留无预测的称量单。' : convert ? ` 输入仍为 ${basis}%。` : '';
+      note(status, `${error.message}${hint}`, true);
       if (error.field) el(error.field)?.focus();
     } finally {
       if (id === jobId) { busy = ''; renderSheet(); }
     }
   }
 
-  function replace(parts, nextBasis, origin, reference, sweep) {
-    changed('已载入起点参考，称量单无需模型。');
+  function replace(parts, nextBasis, origin, title, reference, sweep) {
+    changed('已载入起点配方。');
     components = parts; basis = el('basis').value = nextBasis; source = origin;
-    el('source').textContent = `起点参考：${reference}`;
-    el('mass').value = '10'; el('step').value = '2'; el('each-side').value = '1'; el('sweep').checked = sweep;
+    el('source').textContent = `起点：${title}`;
+    el('source-detail').textContent = reference;
+    el('mass-mode').value = 'total'; el('mass').value = '10';
+    el('fixed-element').value = el('fixed-mass').value = ''; showMassFields();
+    el('step').value = '2'; el('each-side').value = '1'; el('sweep').checked = sweep;
     edited = false; autoWeigh = true;
     renderComponents(parts[1].element, parts[0].element);
     controls();
@@ -216,7 +286,8 @@ const RecipePlanner = (() => {
     if (!mayReplace()) return;
     const parts = paper ? [['Ga', 67], ['In', 20.5], ['Sn', 12.5]] : [['Ga', 75], ['In', 25]];
     const reference = paper ? '研究配比 Ga / In / Sn = 67 / 20.5 / 12.5 wt%（JMaterSci_2025_60/data/inputs/alloy_prediction.csv 第 2 行）。' : 'Ga / In = 75 / 25 wt%，每份 10 g。此配比为称量算例。';
-    replace(parts.map(([element, percent]) => ({ element, percent })), 'wt', paper ? 'paper-ga-in-sn' : null, reference, true);
+    replace(parts.map(([element, percent]) => ({ element, percent })), 'wt', paper ? 'paper-ga-in-sn' : null,
+      paper ? 'Ga–In–Sn 研究配比' : 'Ga–In 算例', reference, true);
     if (options) return run('weigh');
   }
   function fromSample(sample) {
@@ -234,7 +305,7 @@ const RecipePlanner = (() => {
     init();
     if (!mayReplace()) return false;
     replace(parts.map(c => ({ element: c.element, percent: 100 * c.fraction })), 'at', sample.row,
-      `材料样本馆 · data/superconductors.csv 第 ${sample.row} 行 · ${sample.formula}。基准取自该行的原子分数。`, false);
+      `样本馆第 ${sample.row} 行 · ${sample.formula}`, `基准取自 data/superconductors.csv 第 ${sample.row} 行的原子分数。`, false);
     switchTab('recipes');
     el('source').focus();
     return true;
@@ -288,7 +359,9 @@ const RecipePlanner = (() => {
       el('basis').value = basis; // Keep units and values paired until conversion succeeds.
       if (dest !== basis) return run('convert', dest);
     });
-    for (const name of ['mass', 'step', 'each-side']) el(name).addEventListener('input', () => changed());
+    el('mass-mode').addEventListener('change', () => { showMassFields(); changed(); });
+    el('fixed-element').addEventListener('change', () => changed());
+    for (const name of ['mass', 'fixed-mass', 'step', 'each-side']) el(name).addEventListener('input', () => changed());
     for (const name of ['sweep', 'vary', 'balance']) el(name).addEventListener('change', () => { sweepChoices(); changed(); });
     el('components').addEventListener('input', ({target}) => {
       const i = target.dataset.recipePercent;
@@ -296,7 +369,7 @@ const RecipePlanner = (() => {
     });
     el('components').addEventListener('change', ({target}) => {
       const i = target.dataset.recipeElement;
-      if (i !== undefined) { components[i].element = target.value; renderComponents(); changed(); el(`element-${i}`).focus(); }
+      if (i !== undefined) { components[i].element = target.value; changed(); renderComponents(); el(`element-${i}`).focus(); }
     });
     el('add').addEventListener('click', () => {
       if (el('add').disabled) return;
@@ -320,7 +393,7 @@ const RecipePlanner = (() => {
       const btn = e.target.closest('[data-recipe-remove]');
       if (!btn || components.length <= 2) return;
       const i = Number(btn.dataset.recipeRemove);
-      components.splice(i, 1); renderComponents(); changed(); el(`element-${Math.min(i, components.length - 1)}`).focus();
+      components.splice(i, 1); changed(); renderComponents(); el(`element-${Math.min(i, components.length - 1)}`).focus();
     });
     el('model').addEventListener('change', () => discardPrediction('已更换模型，点击「预测各份 Tc」才会运行。'));
     el('predict').addEventListener('click', () => { if (!el('predict').disabled) return run('predict'); });

@@ -1,0 +1,50 @@
+<section class="section active" id="section-dashboard" aria-labelledby="workbench-heading">
+  <header class="workbench-cover">
+    <div class="cover-copy">
+      <h2 id="workbench-heading">液态金属基合金<br>超导研究工作台</h2>
+      <p>从材料记录到实验称量单。</p>
+      <div class="cover-actions">
+        <button type="button" class="btn cover-primary" data-open-tab="recipes">制定配样计划 <span aria-hidden="true">→</span></button>
+        <button type="button" class="btn cover-secondary" data-open-tab="explore">打开材料样本馆</button>
+      </div>
+    </div>
+  </header>
+
+  <section class="panel home-prediction" aria-labelledby="quick-heading">
+    <div class="panel-title"><h3 id="quick-heading">快速预测 Tc</h3>
+      {% call help('预测说明') %}<p>输入化学式，用本地模型估算临界温度（K）。预测用于比较候选，不是对物态或超导性的实验判定。</p>{% endcall %}
+    </div>
+    <div class="quick-predict" role="search" aria-label="按化学式预测临界温度">
+      <input type="text" id="dash-formula" placeholder="输入化学式，例如 Nb3Sn" aria-label="首页快速预测化学式" spellcheck="false">
+      <button type="button" class="btn btn-primary" id="btn-dash-predict">开始预测</button>
+    </div>
+    <div class="example-row" role="group" aria-label="示例化学式">
+      <button type="button" class="example-chip" data-formula="Ga0.8In0.2V3">Ga₀.₈In₀.₂V₃</button>
+      <button type="button" class="example-chip" data-formula="Nb3Sn">Nb₃Sn</button>
+      <button type="button" class="example-chip" data-formula="Ba0.5In0.5">Ba₀.₅In₀.₅</button>
+    </div>
+  </section>
+
+  <details class="panel workspace-tools" id="dashboard-tools">
+    <summary>模型与训练</summary>
+    <div class="home-tool-grid">
+      <div>
+        <label for="select-model">本地模型</label>
+        <div class="home-tool-action"><select id="select-model"></select><button type="button" class="btn btn-secondary" id="btn-load-model">加载模型</button></div>
+      </div>
+      <div>
+        <label for="dash-train-name">模型名称（可选）</label>
+        <div class="home-tool-action"><input type="text" id="dash-train-name" maxlength="80" placeholder="例如：我的 ET 模型"><button type="button" class="btn btn-primary" id="btn-dash-train">训练默认 ET</button></div>
+      </div>
+    </div>
+    <div class="helper-row"><details class="context-help"><summary>默认训练设置</summary><p id="dashboard-dataset-info"></p><p>Extra-Trees · 300 棵树</p><p id="dash-train-resource"></p></details><button type="button" class="text-button" data-open-tab="train">自定义训练 →</button></div>
+    <div class="card-grid" id="dashboard-model-stats" hidden>
+      <div class="card stat-card"><h3>当前模型</h3><div class="value" id="dash-model-name">–</div></div>
+      <div class="card stat-card"><h3>R²</h3><div class="value" id="dash-model-r2">–</div></div>
+      <div class="card stat-card"><h3>RMSE（K）</h3><div class="value" id="dash-model-rmse">–</div></div>
+      <div class="card stat-card"><h3>特征维度</h3><div class="value" id="dash-model-features">–</div></div>
+    </div>
+  </details>
+  <div id="dash-train-progress" class="training-progress" hidden role="status"><div class="training-progress-head"><strong id="dash-train-stage">准备训练</strong><span id="dash-train-percent">0%</span></div><progress id="dash-train-bar" value="0" max="100"></progress></div>
+  <p id="dash-train-result" class="research-note" role="status"></p>
+</section>

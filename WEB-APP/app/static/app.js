@@ -171,15 +171,20 @@ function setLoading(btn, loading = true, text = '') {
 // Navigation
 // ------------------------------------------------------------------
 
+function closeHelp(except = null) {
+  $$('.help-popover[open]').forEach(d => { if (d !== except) d.open = false; });
+}
+
 function switchTab(name) {
   if (!$(`section-${name}`)) name = 'dashboard';
   const changed = state.currentTab !== name;
+  if (changed) closeHelp();
   state.currentTab = name;
 
   $$('.section').forEach(s => s.classList.remove('active'));
   const section = $(`section-${name}`);
   if (section) section.classList.add('active');
-  $('model-pill').hidden = name === 'explore' || name === 'recipes'; // Both work without an active model.
+  $('model-pill').hidden = !['predict', 'batch', 'train', 'models', 'workflow', 'phase'].includes(name);
 
   $$('.nav-item').forEach(n => { n.classList.remove('active'); n.removeAttribute('aria-current'); });
   const nav = $(`nav-${name === 'visualization' ? 'data' : name}`);
@@ -208,10 +213,13 @@ function switchTab(name) {
 }
 
 function setSidebarOpen(open) {
-  $('sidebar').classList.toggle('open', open);
+  const sidebar = $('sidebar');
+  sidebar.classList.toggle('open', open);
   $('sidebar-backdrop').hidden = !open;
   $('menu-toggle').setAttribute('aria-expanded', String(open));
   $('menu-toggle').setAttribute('aria-controls', 'sidebar');
+  document.querySelector('main').inert = open;
+  if (open) sidebar.querySelector('[aria-current="page"]').focus();
 }
 
 // ------------------------------------------------------------------
@@ -254,13 +262,10 @@ function renderStatus() {
   const cardR2 = $('dash-model-r2');
   const cardRmse = $('dash-model-rmse');
   const cardFeat = $('dash-model-features');
-  const cardStatus = $('dash-model-status');
   if (cardName) { cardName.textContent = state.model.name || '-'; cardName.title = cardName.textContent; }
   if (cardR2) { cardR2.textContent = formatMetric(state.model.metrics?.R2, 3); cardR2.title = cardR2.textContent; }
   if (cardRmse) { cardRmse.textContent = formatMetric(state.model.metrics?.RMSE, 3); cardRmse.title = cardRmse.textContent; }
   if (cardFeat) { cardFeat.textContent = state.model.features_count ?? '-'; cardFeat.title = cardFeat.textContent; }
-  if (cardStatus) cardStatus.textContent = state.model.loaded ? '已加载' : '等待加载';
-  $('model-notice').hidden = Boolean(state.model.loaded);
 }
 
 async function loadModelOptions(selectId, selected, availableOptions) {
@@ -326,8 +331,11 @@ async function refreshAllModelSelects() {
     await Promise.all(['select-model', 'predict-model', 'batch-model', 'workflow-model', 'phase-model']
       .map(id => loadModelOptions(id, state.model?.key, options)));
     $('btn-load-model').disabled = !options.length;
-    $('dash-model-empty').hidden = Boolean(options.length);
-    $('batch-model-empty').hidden = Boolean(options.length);
+    $('model-notice').hidden = $('batch-model-empty').hidden = Boolean(options.length);
+    for (const id of ['btn-predict', 'btn-batch-predict']) {
+      const button = $(id);
+      if (button.getAttribute('aria-busy') !== 'true') button.disabled = !options.length;
+    }
   } catch (e) {
     toast(e.message, 'error');
   }
@@ -448,7 +456,7 @@ function renderModels() {
     const checked = state.modelsSelected.has(m.key) ? 'checked' : '';
     return `
     <tr style="${m.key === activeKey ? 'outline:2px solid var(--primary);outline-offset:-2px' : ''}">
-      <td><input type="checkbox" class="model-check" data-key="${escapeHtml(m.key)}" ${checked}></td>
+      <td><input type="checkbox" class="model-check" data-key="${escapeHtml(m.key)}" aria-label="选择 ${escapeHtml(m.name)}" ${checked}></td>
       <td title="${escapeHtml(title)}">${escapeHtml(m.name)}${m.key === activeKey ? ' <span class="badge badge-success">当前</span>' : ''}</td>
       <td>${escapeHtml(m.type)}</td>
       <td>${created}</td>
@@ -456,10 +464,8 @@ function renderModels() {
       <td>${formatMetric(m.metrics?.RMSE, 3)}</td>
       <td title="${escapeHtml(m.dataset?.path || '')}">${escapeHtml(dataset)}</td>
       <td>
-        <button class="btn btn-secondary btn-sm" onclick="loadModelByKey('${escapeHtml(m.key)}')">加载</button>
-        <button class="btn btn-secondary btn-sm" style="margin-left:6px" onclick="showModelDetails('${escapeHtml(m.key)}')">详情</button>
-        <button class="btn btn-secondary btn-sm" style="margin-left:6px" onclick="renameModel('${escapeHtml(m.key)}')">重命名</button>
-        <button class="btn btn-secondary btn-sm" style="margin-left:6px" onclick="handleDeleteModel('${escapeHtml(m.key)}')">删除</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-model-load="${escapeHtml(m.key)}">加载</button>
+        <button type="button" class="text-button" data-model-details="${escapeHtml(m.key)}" aria-haspopup="dialog">详情</button>
       </td>
     </tr>`;
   }).join('');
@@ -539,36 +545,20 @@ async function handleBatchDeleteModels() {
 }
 
 function showModelDetails(key) {
-  fetchJson(API.models)
-    .then(data => {
-      const m = (data.models || []).find(x => x.key === key);
-      if (!m) return toast('未找到该模型', 'error');
-      const hp = m.hyperparameters || {};
-      const hpRows = Object.entries(hp).map(([k, v]) => `<tr><td>${escapeHtml(k)}</td><td>${escapeHtml(String(v))}</td></tr>`).join('');
-      const modal = document.createElement('div');
-      modal.className = 'panel';
-      modal.style.cssText = 'position:fixed;inset:8%;z-index:200;overflow:auto;background:var(--surface);max-width:720px;margin:auto;padding:24px;border-radius:12px;box-shadow:0 20px 60px rgba(0,0,0,.5)';
-      modal.innerHTML = `
-        <div class="panel-title" style="display:flex;justify-content:space-between;align-items:center">
-          <span>模型详情</span>
-          <button class="btn btn-secondary" style="padding:4px 10px;font-size:0.8rem" onclick="this.closest('.panel').remove()">关闭</button>
-        </div>
-        <p style="color:var(--muted);margin:10px 0 14px">${escapeHtml(m.name)}</p>
-        <div class="metric-row" style="margin-bottom:14px">
-          <div class="metric-box"><div class="label">R²</div><div class="num">${formatMetric(m.metrics?.R2, 3)}</div></div>
-          <div class="metric-box"><div class="label">RMSE</div><div class="num">${formatMetric(m.metrics?.RMSE, 3)}</div></div>
-          <div class="metric-box"><div class="label">特征数</div><div class="num">${m.feature_count}</div></div>
-          <div class="metric-box"><div class="label">文件大小</div><div class="num">${formatBytes(m.file_size)}</div></div>
-        </div>
-        <p style="color:var(--muted);font-size:0.85rem">Key: <code>${escapeHtml(m.key)}</code></p>
-        <p style="color:var(--muted);font-size:0.85rem">创建时间: ${m.created_at ? m.created_at.replace('T', ' ').slice(0, 19) : '-'} · 数据集: ${escapeHtml(m.dataset?.name || '-')} (${escapeHtml(m.dataset?.path || '-')})</p>
-        <p style="color:var(--muted);font-size:0.85rem">训练样本: ${m.train_info?.n_samples_train ?? '-'} · 测试样本: ${m.train_info?.n_samples_test ?? '-'} · 耗时: ${m.train_info?.train_time ?? '-'}s</p>
-        ${hpRows ? `<table class="data-table" style="margin-top:10px"><thead><tr><th>超参数</th><th>值</th></tr></thead><tbody>${hpRows}</tbody></table>` : '<p style="color:var(--muted);font-size:0.85rem;margin-top:10px">该模型无元数据（可能是预置模型），仅显示指标。</p>'}
-      `;
-      document.body.appendChild(modal);
-      modal.addEventListener('click', e => { if (e.target === modal) modal.remove(); });
-    })
-    .catch(e => toast(e.message, 'error'));
+  const m = state.models.find(x => x.key === key);
+  if (!m) return toast('未找到该模型', 'error');
+  const dialog = $('model-dialog');
+  dialog.dataset.key = m.key;
+  $('model-dialog-title').textContent = m.name || m.key;
+  const hpRows = Object.entries(m.hyperparameters || {}).map(([k, v]) => `<tr><td>${escapeHtml(k)}</td><td>${escapeHtml(v)}</td></tr>`).join('');
+  const metrics = [['验证 R²', formatMetric(m.metrics?.R2)], ['RMSE（K）', formatMetric(m.metrics?.RMSE)],
+    ['特征数', m.feature_count ?? '–'], ['文件大小', formatBytes(m.file_size)]];
+  $('model-dialog-body').innerHTML = `<div class="metric-row">${metrics.map(([k, v]) => `<div class="metric-box"><div class="label">${k}</div><div class="num">${escapeHtml(v)}</div></div>`).join('')}</div>
+    <details class="context-help"><summary>训练参数与来源</summary><p>模型键：<code>${escapeHtml(m.key)}</code><br>创建时间：${escapeHtml(m.created_at?.replace('T', ' ').slice(0, 19) || '–')}<br>数据集：${escapeHtml(m.dataset?.name || '–')} ${escapeHtml(m.dataset?.path || '')}</p>
+      <p>训练 / 测试样本：${formatMetric(m.train_info?.n_samples_train, 0)} / ${formatMetric(m.train_info?.n_samples_test, 0)} · 耗时：${formatMetric(m.train_info?.train_time, 2)} s</p>
+      ${hpRows ? `<table class="data-table"><thead><tr><th>超参数</th><th>值</th></tr></thead><tbody>${hpRows}</tbody></table>` : ''}
+    </details>`;
+  dialog.showModal();
 }
 
 async function handleDeleteModel(key) {
@@ -653,7 +643,8 @@ function renderPredictionResult(res) {
           <span class="badge ${levelClass}" style="margin-top:6px">可靠度: ${escapeHtml(r.level || '未评估')}${score === null ? '' : ` · ${formatMetric(score, 1)}`}</span>
         </div>
       </div>
-      <p style="color:var(--muted);font-size:0.92rem">${escapeHtml(res.interpretation)}</p>
+      <details class="context-help prediction-details"><summary>查看预测依据</summary>
+      <p>${escapeHtml(res.interpretation)}</p>
       ${r.proximity_note ? `<p class="research-note">${escapeHtml(r.proximity_note)}</p>` : ''}
       ${score === null ? '' : `<div class="reliability-meter" role="meter" aria-label="启发式可靠度评分" aria-valuenow="${score}" aria-valuemin="0" aria-valuemax="100"><div style="width:${score}%"></div></div>`}
       <div class="metric-row">
@@ -661,8 +652,8 @@ function renderPredictionResult(res) {
         <div class="metric-box"><div class="label">树间标准差</div><div class="num">${formatMetric(r.details?.ensemble_std, 2)}</div></div>
         <div class="metric-box"><div class="label">训练邻近度</div><div class="num">${r.details?.training_proximity == null ? '未计算' : `${formatMetric(r.details.training_proximity, 1)}%`}</div></div>
         <div class="metric-box"><div class="label">模型 R²</div><div class="num" title="${formatMetric(r.details?.model_r2, 3)}">${formatMetric(r.details?.model_r2, 3)}</div></div>
-        <div class="metric-box"><div class="label">RMSE</div><div class="num" title="${formatMetric(r.details?.rmse, 3)}">${formatMetric(r.details?.rmse, 3)}</div></div>
-      </div>
+        <div class="metric-box"><div class="label">RMSE（K）</div><div class="num" title="${formatMetric(r.details?.rmse, 3)}">${formatMetric(r.details?.rmse, 3)}</div></div>
+      </div></details>
     </div>
   `;
   container.style.display = 'block';
@@ -1221,6 +1212,7 @@ function startPolling() {
         }
       }
     } catch (e) {
+      $('workflow-progress').textContent = `查询进度失败：${e.message}`;
       log.textContent += `\n查询失败: ${e.message}`;
     }
   }, 2000);
@@ -1560,7 +1552,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     const control = group.querySelector('input,select,textarea');
     if (label && control?.id) label.htmlFor = control.id;
   });
-  $$('.nav-icon').forEach(el => el.setAttribute('aria-hidden', 'true'));
   $('predict-result').setAttribute('aria-live', 'polite');
   $('batch-result').setAttribute('aria-live', 'polite');
   SampleAtlas.init();
@@ -1572,11 +1563,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   initUpload();
 
   $('menu-toggle').addEventListener('click', () => setSidebarOpen(!$('sidebar').classList.contains('open')));
-  $('sidebar-backdrop').addEventListener('click', () => setSidebarOpen(false));
+  $('sidebar-backdrop').addEventListener('click', () => { setSidebarOpen(false); $('menu-toggle').focus(); });
+  window.matchMedia('(min-width: 769px)').addEventListener('change', e => { if (e.matches) setSidebarOpen(false); });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && $('sidebar').classList.contains('open')) {
+    if (e.key !== 'Escape') return;
+    if ($('sidebar').classList.contains('open')) {
       setSidebarOpen(false);
       $('menu-toggle').focus();
+    } else {
+      const d = document.querySelector('.section.active .help-popover[open]');
+      if (d) { d.open = false; d.querySelector('summary').focus(); }
     }
   });
   window.addEventListener('hashchange', () => switchTab(window.location.hash.slice(1)));
@@ -1604,7 +1600,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
   $('btn-dash-predict').addEventListener('click', quickPredict);
   $('dash-formula').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) quickPredict(); });
+  document.addEventListener('focusin', e => closeHelp(e.target.closest('.help-popover')));
   document.addEventListener('click', e => {
+    closeHelp(e.target.closest('.help-popover'));
     const chip = e.target.closest('[data-formula]');
     if (chip) {
       const input = $(chip.dataset.target || 'dash-formula');
@@ -1689,6 +1687,15 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     });
   });
+  $('models-body').addEventListener('click', ({target}) => {
+    const button = target.closest('button');
+    if (button?.dataset.modelDetails) showModelDetails(button.dataset.modelDetails);
+    if (button?.dataset.modelLoad) loadModelByKey(button.dataset.modelLoad);
+  });
+  const modelDialog = $('model-dialog');
+  for (const [id, action] of [['model-rename', renameModel], ['model-delete', handleDeleteModel]]) {
+    $(id).addEventListener('click', () => { modelDialog.close(); action(modelDialog.dataset.key); });
+  }
   $('models-select-all')?.addEventListener('change', e => handleSelectAllModels(e.target.checked));
   $('btn-models-clear-selection')?.addEventListener('click', clearModelSelection);
   $('btn-models-batch-delete')?.addEventListener('click', handleBatchDeleteModels);

@@ -67,7 +67,9 @@ test('shortlist retains separate source rows across pages but transfers only new
     ? page([row(2, 'Ga'), row(3, 'Ga'), row(4, 'In'), row(5, 'Sn'), row(6, 'V')], 1, 8)
     : page([row(8, 'Nb')], 2, 8));
   await open();
+  assert.equal($('sample-copy').disabled, true);
   for (const id of [2, 3, 4, 5, 6]) pick(id);
+  assert.equal($('sample-copy').disabled, false);
   assert.equal($('sample-selected-count').textContent, '4 / 4');
   assert.doesNotMatch($('sample-selected').innerHTML, /NaN|第 6 行/);
   await $('sample-next').events.click();
@@ -81,6 +83,36 @@ test('shortlist retains separate source rows across pages but transfers only new
   assert.equal($('batch-input').value, 'MgB2,Ga\nIn\nNb');
   assert.deepEqual(tabs, ['batch']);
   assert.equal(requests.length, 2); // no prediction or training request
+});
+
+test('filter help keeps the CSV source, temperature column and row convention available on demand', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../app/templates/sample_atlas.html'), 'utf8');
+  const source = [...html.matchAll(/<details\b([^>]*)>(.*?)<\/details>/gs)]
+    .find(([, , body]) => body.includes('data/superconductors.csv'));
+  assert.ok(source, 'CSV provenance is inside a disclosure');
+  assert.doesNotMatch(source[1], /\bopen\b/);
+  assert.match(source[2], /<summary>[^<]*来源[^<]*<\/summary>/);
+  for (const detail of ['LM-based-SC', 'Tc_K', '不是模型预测', 'CSV 行号包含表头']) assert.ok(source[2].includes(detail));
+});
+
+test('closed cards keep the reading, CSV row and actions visible; composition expands with units', async () => {
+  const sample = {row: 42, formula: 'Ga2In', tc_k: 4.5, composition: [
+    {element: 'Ga', fraction: .622}, {element: 'In', fraction: .378}]};
+  const { $, open } = workspace(() => page([sample]));
+  await open();
+  const card = $('sample-cards').innerHTML;
+  const details = card.match(/<details\b([^>]*)>\s*(<summary\b[^>]*>.*?<\/summary>)(.*?)<\/details>/s);
+  assert.ok(details, 'native composition disclosure');
+  assert.doesNotMatch(details[1], /\bopen\b/);
+  const compact = card.replace(details[0], details[2]);
+  assert.match(compact, /Ga<sub>2<\/sub>In/);
+  assert.match(compact, /记录 Tc.*?4\.5.*? K/s);
+  assert.doesNotMatch(compact, /62\.2|37\.8/);
+  assert.match(compact, /CSV 第 42 行/);
+  assert.match(compact, /data-pick-row="42"/);
+  assert.match(compact, /data-recipe-row="42"/);
+  assert.match(details[3], /Ga 62\.2 at%/);
+  assert.match(details[3], /In 37\.8 at%/);
 });
 
 test('recipe handoff preserves the stored fractions and source row, without another request', async () => {

@@ -7,17 +7,20 @@ const vm = require('node:vm');
 const script = name => readFileSync(join(__dirname, '../app/static', name), 'utf8');
 const options = () => ({ elements: ['Ga', 'In', 'Sn', 'Nb', 'Cu', 'Ti'], models: ['A', 'B'].map(key => ({key, name: `模型 ${key}`})) });
 // Fixture response, not a second conversion implementation. at_pct can be supplied by a test.
-function reply({basis, sample_mass_g, components, sweep, model_key}) {
+function reply({basis, sample_mass_g = null, fixed_component = null, components, sweep, model_key}, offsets) {
   const model = options().models.find(m => m.key === model_key) || null;
-  const rows = (sweep ? [-1, 0, 1] : [0]).map(offset => {
+  const sides = sweep?.each_side ?? 0;
+  const rows = (offsets ?? Array.from({length: 2 * sides + 1}, (_, i) => i - sides)).map(offset => {
     const delta_pct = offset * (sweep?.step || 0);
-    return {offset, delta_pct, predicted_tc_k: model ? 2 + 2 * offset : null,
-      components: components.map(({element, percent}) => {
-        const wt_pct = percent + (element === sweep?.vary ? delta_pct : element === sweep?.balance ? -delta_pct : 0);
-        return {element, wt_pct, at_pct: wt_pct, mass_g: sample_mass_g * wt_pct / 100};
-      })};
+    const parts = components.map(({element, percent}) => {
+      const wt_pct = percent + (element === sweep?.vary ? delta_pct : element === sweep?.balance ? -delta_pct : 0);
+      return {element, wt_pct, at_pct: wt_pct};
+    });
+    const grams = sample_mass_g ?? fixed_component.mass_g / (parts.find(c => c.element === fixed_component.element).wt_pct / 100);
+    return {offset, delta_pct, sample_mass_g: grams, predicted_tc_k: model ? 2 + 2 * offset : null,
+      components: parts.map(c => ({...c, mass_g: c.element === fixed_component?.element ? fixed_component.mass_g : grams * (c.wt_pct / 100)}))};
   });
-  return {basis, sample_mass_g, elements: components.map(c => c.element), sweep, rows, skipped: 0, model};
+  return {basis, sample_mass_g, fixed_component, elements: components.map(c => c.element), sweep, rows, skipped: 0, skipped_mass: 0, model};
 }
 
 function bench(withReference = false) {
@@ -49,9 +52,34 @@ function bench(withReference = false) {
   const fire = (id, type = 'click', target = el(id)) => el(id).events[type]({target, preventDefault() {}});
   const field = (id, value, type = 'input') => { el(id).value = value; return fire(id, type); };
   const percent = (i, value) => fire('components', 'input', {dataset: {recipePercent: i}, value});
+  const fixed = (element, grams) => {
+    field('mass-mode', 'component', 'change'); field('fixed-element', element, 'change'); field('fixed-mass', grams);
+  };
   const pick = (i, checked) => fire('table', 'change', {dataset: {recipeOffset: String(i)}, checked});
-  return {el, fire, field, percent, pick, planner, server, requests, exports, downloads, tabs, messages, references};
+  return {el, fire, field, percent, fixed, pick, planner, server, requests, exports, downloads, tabs, messages, references};
 }
+
+function assertCleared(w) {
+  assert.equal(w.el('result').hidden, true);
+  assert.equal(w.el('export').disabled, true); assert.equal(w.el('predict').disabled, true);
+  assert.equal(w.el('table').innerHTML, ''); assert.equal(w.el('selection').textContent, '');
+  assert.equal(w.references.at(-1), null);
+  const n = w.exports.length; w.fire('export'); assert.equal(w.exports.length, n);
+}
+
+test('mass controls are labeled in grams; weighing and source details are disclosed on demand', () => {
+  const html = readFileSync(join(__dirname, '../app/templates/recipe_planner.html'), 'utf8');
+  for (const [field, label] of [['mass-mode', '质量条件'], ['mass', '每份总质量（g）'],
+    ['fixed-element', '固定元素'], ['fixed-mass', '该元素每份质量（g）']]) {
+    assert.ok(html.includes(`<label for="recipe-${field}">${label}</label>`));
+    assert.ok(html.includes(`id="recipe-${field}"`));
+  }
+  assert.match(html, /<option value="total">每份总质量<\/option>\s*<option value="component">固定单个元素质量<\/option>/);
+  assert.match(html, /每份固定该元素的克数，总质量按配比换算/);
+  const help = html.match(/<details\b[^>]*>([\s\S]*?)<\/details>/)[1];
+  assert.match(help, /<summary>称量说明<\/summary>/);
+  for (const detail of ['recipe-source-detail', 'recipe-basis-hint', 'periodictable', '舍入']) assert.ok(help.includes(detail));
+});
 
 test('default model-free example; subset totals and CSV keep original offsets, specimen numbering and sweep', async () => {
   const w = bench();
@@ -75,6 +103,44 @@ test('default model-free example; subset totals and CSV keep original offsets, s
   w.fire('export'); assert.equal(w.exports.length, 1);
 });
 
+test('fixed grams are independent of total grams; each candidate and selection carry their own total', async () => {
+  const w = bench(true); await w.planner.open();
+  assert.equal(w.el('mass-mode').value, 'total'); assert.equal(w.el('fixed-mass').disabled, true);
+  w.field('mass', '47'); w.field('mass-mode', 'component', 'change');
+  assertCleared(w); assert.equal(w.el('mass').disabled, true); assert.equal(w.el('fixed-hint').hidden, false);
+  assert.equal(w.el('fixed-mass').value, ''); assert.equal(w.el('fixed-element').value, '');
+  assert.deepEqual([...w.el('fixed-element').innerHTML.matchAll(/value="([^"]*)"/g)].map(m => m[1]), ['', 'Ga', 'In']);
+  w.field('fixed-element', 'In', 'change'); w.field('fixed-mass', '3'); w.field('step', '5');
+  await w.fire('form', 'submit');
+  const plain = w.requests.at(-1);
+  assert.deepEqual(plain.fixed_component, {element: 'In', mass_g: 3}); assert.ok(!('sample_mass_g' in plain));
+  assert.match(w.el('count').textContent, /3 份 · 每份固定 In 3 g/);
+  assert.deepEqual([...w.el('table').innerHTML.matchAll(/总质量：([\d.]+) g/g)].map(m => m[1]), ['15', '12', '10']);
+  w.pick(-1, false);
+  assert.match(w.el('selection').textContent, /2 \/ 3 份 · 共 22 g/);
+  assert.equal(w.el('totals').textContent, 'Ga 16 g · In 6 g');
+  await w.fire('predict'); w.fire('export');
+  assert.deepEqual(w.requests.at(-1), {...plain, model_key: 'A'});
+  assert.equal(w.exports.at(-1).plan.model.key, 'A'); assert.deepEqual(w.exports.at(-1).offsets, [0, 1]);
+  assert.equal(w.exports.at(-1).plan.sample_mass_g, null);
+  w.field('mass-mode', 'total', 'change'); assertCleared(w);
+  assert.equal(w.el('mass').value, '47'); assert.equal(w.el('fixed-hint').hidden, true);
+  await w.fire('form', 'submit');
+  assert.equal(w.requests.at(-1).sample_mass_g, 47); assert.ok(!('fixed_component' in w.requests.at(-1)));
+  w.field('mass-mode', 'component', 'change');
+  assert.equal(w.el('fixed-element').value, 'In'); assert.equal(w.el('fixed-mass').value, '3');
+});
+
+test('mass-infeasible and out-of-ratio gradients have distinct skip counts and never enter selection', async () => {
+  const w = bench(); await w.planner.open(); w.fixed('In', '3'); w.field('step', '25'); w.field('each-side', '2');
+  // offset -2 is out of ratio range; at -1 the composition is valid but contains no In.
+  w.server.plan = q => ({...reply(q, [0, 1, 2]), skipped: 2, skipped_mass: 1});
+  await w.fire('form', 'submit'); w.fire('export');
+  assert.match(w.el('skipped').textContent, /跳过 2 份.*1 份超出比例范围.*1 份.*In.*为 0 或总质量超过 1000000 g/);
+  assert.match(w.el('selection').textContent, /3 \/ 3 份 · 共 22 g/);
+  assert.deepEqual(w.exports.at(-1).offsets, [0, 1, 2]);
+});
+
 test('out-of-range offsets are reported, not counted or exported as specimens', async () => {
   const w = bench(); await w.planner.open(); w.field('step', '50');
   w.server.plan = q => {
@@ -95,7 +161,8 @@ test('changing a model cancels its pending response; incompatibility and model r
   const old = w.fire('predict');
   assert.equal(w.requests.at(-1).model_key, 'A');
   w.field('model', 'B', 'change'); finish(); await old;
-  assert.match(w.el('summary').textContent, /未预测 Tc/);
+  assert.doesNotMatch(w.el('summary').textContent, /预测模型/);
+  assert.equal(w.references.at(-1), plain);
   w.server.plan = () => { throw Error('元素不在模型训练范围'); };
   await w.fire('predict'); w.fire('export');
   assert.match(w.el('prediction-status').textContent, /保留无预测/);
@@ -138,22 +205,65 @@ test('edits invalidate the sheet and reference immediately; a late weighing resu
   assert.equal(w.references.at(-1).sample_mass_g, 20);
 });
 
+test('changing an anchor invalidates immediately; renaming or removing it requires explicit reselection', async () => {
+  const w = bench(true); await w.planner.open(); await w.fire('example-ga-in-sn');
+  w.fixed('In', '2'); await w.fire('form', 'submit');
+  w.field('fixed-element', 'Ga', 'change'); assertCleared(w);
+  await w.fire('form', 'submit'); assert.deepEqual(w.requests.at(-1).fixed_component, {element: 'Ga', mass_g: 2});
+  const rename = value => w.fire('components', 'change', {dataset: {recipeElement: 0}, value});
+  rename('Ti'); assertCleared(w); assert.equal(w.el('fixed-element').value, '');
+  assert.match(w.el('status').textContent, /Ga.*重新选择/); assert.doesNotMatch(w.el('fixed-element').innerHTML, />Ga</);
+  rename('Ga'); assert.equal(w.el('fixed-element').value, ''); // Reappearance is not consent.
+  const n = w.requests.length; await w.fire('form', 'submit'); assert.equal(w.requests.length, n);
+  assert.match(w.el('status').textContent, /请选择.*固定元素/);
+  w.field('fixed-element', 'Sn', 'change'); await w.fire('form', 'submit');
+  w.fire('components', 'click', {closest: s => s === '[data-recipe-remove]' ? {dataset: {recipeRemove: '2'}} : null});
+  assertCleared(w); assert.equal(w.el('fixed-element').value, ''); assert.match(w.el('status').textContent, /Sn.*重新选择/);
+  const afterRemove = w.requests.length;
+  w.field('fixed-element', 'Sn', 'change'); await w.fire('form', 'submit'); // Reject even a stale control value.
+  assert.match(w.el('status').textContent, /请选择.*固定元素/);
+  w.field('fixed-element', 'In', 'change'); w.percent(1, '0'); w.percent(0, '100'); await w.fire('form', 'submit');
+  assert.match(w.el('status').textContent, /固定元素 In.*大于 0/); assert.equal(w.requests.length, afterRemove);
+});
+
+test('fixed grams enforce the inclusive input bounds; total-mass feasibility is decided by the server', async () => {
+  const w = bench(true); await w.planner.open(); w.fixed('Ga', '');
+  w.el('sweep').checked = false; w.fire('sweep', 'change'); w.percent(0, '100'); w.percent(1, '0');
+  const n = w.requests.length;
+  for (const invalid of ['', 'NaN', '-1', '0', '0.0000009', '1000001']) {
+    w.field('fixed-mass', invalid); await w.fire('form', 'submit');
+    assert.equal(w.requests.length, n); assert.match(w.el('status').textContent, /固定元素质量.*0\.000001.*1000000 g/);
+  }
+  for (const limit of ['0.000001', '1000000']) {
+    w.field('fixed-mass', limit); await w.fire('form', 'submit');
+    assert.equal(w.requests.at(-1).fixed_component.mass_g, Number(limit)); assert.equal(w.el('export').disabled, false);
+  }
+  w.server.plan = () => { throw Error('基准总质量超过上限'); };
+  w.percent(0, '75'); w.percent(1, '25'); await w.fire('form', 'submit');
+  assert.equal(w.requests.length, n + 3); assert.match(w.el('status').textContent, /基准总质量超过上限/); assertCleared(w);
+});
+
 test('imports stored atomic fractions, not the formula or measured Tc; refuses unsupported counts and protects edits', async () => {
-  const w = bench(); w.field('mass', '13');
+  const w = bench(); w.field('mass', '13'); w.fixed('Ga', '4');
   const sample = {row: 42, formula: 'GaIn', tc_k: 987, composition: [{element: 'Ga', fraction: .123456789}, {element: 'In', fraction: .876543211}]};
   for (const count of [1, 7]) assert.equal(w.planner.fromSample({...sample, composition: Array(count).fill(sample.composition[0])}), false);
   assert.equal(w.server.confirmations, 0); assert.match(w.messages.at(-1), /2–6/);
   assert.equal(w.planner.fromSample(sample), false); assert.equal(w.server.confirmations, 1);
-  assert.equal(w.el('mass').value, '13'); assert.deepEqual(w.tabs, []);
+  assert.equal(w.el('mass').value, '13'); assert.equal(w.el('mass-mode').value, 'component'); assert.deepEqual(w.tabs, []);
   w.server.allowReplace = true; assert.equal(w.planner.fromSample(sample), true); await w.planner.open();
+  assert.equal(w.el('mass-mode').value, 'total'); assert.equal(w.el('fixed-mass').value, '');
   assert.deepEqual(w.tabs, ['recipes']);
   assert.deepEqual(w.requests[0], {basis: 'at', sample_mass_g: 10, components: sample.composition.map(c => ({element: c.element, percent: c.fraction * 100})), sweep: null});
-  assert.match(w.el('source').textContent, /起点参考.*superconductors\.csv 第 42 行/);
+  assert.match(w.el('source').textContent, /样本馆.*第 42 行/);
+  assert.match(w.el('source-detail').textContent, /superconductors\.csv 第 42 行/);
   assert.doesNotMatch(w.el('source').textContent + w.el('table').innerHTML, /987 K/);
   w.fire('export'); assert.equal(w.exports.at(-1).source, 42);
-  await w.fire('example-ga-in-sn'); w.fire('export');
+  w.fixed('In', '1.5'); await w.fire('example-ga-in-sn'); w.fire('export');
+  assert.equal(w.el('mass-mode').value, 'total'); assert.equal(w.el('fixed-element').value, '');
+  assert.equal(w.requests.at(-1).sample_mass_g, 10); assert.ok(!('fixed_component' in w.requests.at(-1)));
   assert.deepEqual(w.requests.at(-1).components.map(c => c.percent), [67, 20.5, 12.5]);
-  assert.match(w.el('source').textContent, /研究配比.*alloy_prediction\.csv 第 2 行/);
+  assert.match(w.el('source').textContent, /研究配比/);
+  assert.match(w.el('source-detail').textContent, /alloy_prediction\.csv 第 2 行/);
   assert.equal(w.exports.at(-1).source, 'paper-ga-in-sn'); assert.equal(w.exports.at(-1).plan.model, null);
 });
 
@@ -185,6 +295,88 @@ test('switching units uses an unswept, model-free server baseline and discards o
   w.server.plan = reply; await w.fire('form', 'submit');
   assert.deepEqual(w.requests.at(-1).components.map(c => c.percent), [100 - 3e-9, 3e-9]);
   assert.match(w.el('totals').textContent, /In 3e-10 g/);
+});
+
+test('composition units can change before the researcher chooses which mass to fix', async () => {
+  const w = bench(); await w.planner.open(); w.fixed('', '');
+  await w.field('basis', 'at', 'change');
+  assert.equal(w.requests.at(-1).sample_mass_g, 1); assert.equal(w.el('basis').value, 'at');
+  assert.equal(w.el('fixed-element').value, ''); assert.equal(w.el('fixed-mass').value, '');
+  await w.fire('form', 'submit'); assert.equal(w.el('export').disabled, true);
+  assert.match(w.el('status').textContent, /选择.*固定元素/);
+});
+
+test('fixed-element validation retains trace grams representable only if multiplied before division', async () => {
+  const w = bench(); await w.planner.open(); w.el('sweep').checked = false;
+  w.fixed('Ga', '100'); w.percent(0, '100'); w.percent(1, '5e-324');
+  w.server.plan = q => { const p = reply(q); p.rows[0].components[1].mass_g = Number.MIN_VALUE; return p; };
+  await w.fire('form', 'submit'); w.fire('export');
+  assert.equal(w.exports.at(-1).plan.rows[0].components[1].mass_g, Number.MIN_VALUE);
+});
+
+test('unit conversion preserves the fixed symbol and grams, not the previous sheet, reference or prediction', async () => {
+  const w = bench(true); await w.planner.open(); w.fixed('In', '3.0'); await w.fire('form', 'submit'); await w.fire('predict');
+  assert.equal(w.references.at(-1).model.key, 'A');
+  let finish;
+  w.server.plan = q => new Promise(resolve => { finish = () => {
+    const p = reply(q); p.rows[0].components[0].at_pct = 83; p.rows[0].components[1].at_pct = 17; resolve(p);
+  }; });
+  const converting = w.field('basis', 'at', 'change'); assertCleared(w);
+  assert.equal(w.el('prediction-status').textContent, ''); assert.equal(w.el('basis').value, 'wt');
+  const q = w.requests.at(-1);
+  assert.equal(q.sample_mass_g, 1); assert.ok(!('fixed_component' in q) && !('model_key' in q));
+  assert.equal(q.basis, 'wt'); assert.equal(q.sweep, null);
+  finish(); await converting; assertCleared(w);
+  assert.equal(w.el('basis').value, 'at'); assert.equal(w.el('mass-mode').value, 'component');
+  assert.equal(w.el('fixed-element').value, 'In'); assert.equal(w.el('fixed-mass').value, '3.0'); assert.equal(w.el('sweep').checked, false);
+  const atomicReply = q => {
+    const p = reply(q), r = p.rows[0]; r.sample_mass_g = 12;
+    Object.assign(r.components[0], {wt_pct: 75, mass_g: 9}); Object.assign(r.components[1], {wt_pct: 25, mass_g: 3});
+    return p;
+  };
+  w.server.plan = atomicReply; await w.fire('form', 'submit');
+  assert.deepEqual(w.requests.at(-1).components.map(c => c.percent), [83, 17]); assert.equal(w.requests.at(-1).basis, 'at');
+  assert.match(w.el('table').innerHTML, /总质量：12 g/); // 17 at% is not the weight fraction.
+  w.server.plan = q => new Promise(resolve => { finish = () => resolve(atomicReply(q)); });
+  const late = w.fire('predict'); w.field('fixed-mass', '4.5'); assertCleared(w);
+  finish(); await late; assertCleared(w); assert.equal(w.el('prediction-status').textContent, '');
+});
+
+test('incomplete, nonfinite or mismatched mass constraints and row totals never become exportable', async () => {
+  const w = bench(true); await w.planner.open();
+  async function reject(label, damage) {
+    w.server.plan = q => { const p = reply(q); damage(p); return p; };
+    await w.fire('form', 'submit');
+    assert.match(w.el('status').textContent, /称量单不完整或与请求不符/, label); assertCleared(w);
+  }
+  await reject('total target', p => { p.sample_mass_g = null; });
+  await reject('ambiguous mode', p => { p.fixed_component = {element: 'Ga', mass_g: 7.5}; });
+  await reject('per-row total', p => { p.rows[0].sample_mass_g *= 2; });
+  w.fixed('In', '3');
+  for (const [label, damage] of Object.entries({
+    'missing total echo': p => { delete p.sample_mass_g; }, 'missing anchor': p => { delete p.fixed_component; },
+    'wrong element': p => { p.fixed_component.element = 'Ga'; }, 'wrong grams': p => { p.fixed_component.mass_g = 2; },
+    'missing row total': p => { delete p.rows[1].sample_mass_g; }, 'nonfinite total': p => { p.rows[0].sample_mass_g = NaN; },
+    'total exceeds cap': p => { p.rows[0].sample_mass_g = 1e6 + 1; }, 'missing ingredient': p => { p.rows[0].components.pop(); },
+    'inconsistent ingredient': p => { p.rows[0].components[0].mass_g += 1; }, 'unaccounted row': p => { p.rows.pop(); },
+    'bad skip count': p => { p.skipped_mass = 1; },
+    'wrong anchor in a balanced row': p => { const r = p.rows[1]; r.sample_mass_g *= 2; r.components.forEach(c => { c.mass_g *= 2; }); },
+  })) await reject(label, damage);
+});
+
+test('a prediction cannot substitute different weights even with the same offsets, input at% and fixed grams', async () => {
+  const w = bench(true); await w.planner.open(); w.fixed('In', '3');
+  await w.field('basis', 'at', 'change'); await w.fire('form', 'submit');
+  const plain = w.references.at(-1);
+  w.server.plan = q => {
+    const p = reply(q), r = p.rows[0]; r.sample_mass_g = 6;
+    r.components.forEach(c => { c.wt_pct = 50; c.mass_g = 3; });
+    return p;
+  };
+  await w.fire('predict'); w.fire('export');
+  assert.match(w.el('prediction-status').textContent, /与原单不一致.*保留无预测/);
+  assert.equal(w.references.at(-1), plain); assert.equal(w.exports.at(-1).plan, plain); assert.equal(plain.model, null);
+  assert.match(w.el('table').innerHTML, /总质量：12 g/); assert.doesNotMatch(w.el('table').innerHTML, /预测 Tc/);
 });
 
 test('option retry tolerates an out-of-order refresh without overwriting in-progress inputs or starting a model', async () => {

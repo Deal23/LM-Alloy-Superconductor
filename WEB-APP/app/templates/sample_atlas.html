@@ -1,9 +1,7 @@
 <section class="section" id="section-explore" aria-labelledby="atlas-heading">
   <header class="atlas-cover atlas-masthead">
-    <span class="atlas-overline" lang="en">LMSC &nbsp;/&nbsp; MATERIAL ATLAS</span>
     <h2 id="atlas-heading">材料样本馆</h2>
-    <p>从含 Ga、In 的合金开始，按元素查找超导记录，比较临界温度。</p>
-    <div class="atlas-stamps"><span>无需模型</span><span>LM-based-SC 冻结数据</span></div>
+    <p>按元素查找材料，比较数据集记录的临界温度（Tc）。</p>
   </header>
 
   <div class="atlas-layout">
@@ -20,22 +18,28 @@
           </div>
           <button type="submit" class="btn btn-primary">筛选记录</button>
         </div>
-        <p class="research-note" id="sample-filter-hint">最多 6 种元素，用逗号或空格分隔。匹配同时含这些元素的记录，也可包含其他元素。</p>
-        <div class="atlas-presets" role="group" aria-label="示例检索（最低 Tc 为 0 K）">
-          <span>快捷检索</span>
-          <button type="button" class="atlas-chip" data-sample-elements="Ga,In" aria-pressed="true">Ga + In</button>
-          <button type="button" class="atlas-chip" data-sample-elements="Ga,Sn" aria-pressed="false">Ga + Sn</button>
-          <button type="button" class="atlas-chip" data-sample-elements="In,Sn" aria-pressed="false">In + Sn</button>
-          <button type="button" class="atlas-chip" data-sample-elements="" aria-pressed="false">全部记录</button>
+        <div class="atlas-filter-tools">
+          <details class="context-help">
+            <summary>筛选与数据来源</summary>
+            <p><span id="sample-filter-hint">最多填写 6 个元素符号，用逗号或空格分隔。</span>结果同时包含所填元素，也可含其他元素。留空表示不限元素；快捷检索会将最低 Tc 设为 0 K。</p>
+            <p>来源：LM-based-SC 冻结副本 <code>data/superconductors.csv</code>。临界温度取自 <code>Tc_K</code>（K），是数据集记录值，不是模型预测。原子分数换算为原子百分比（at%），CSV 行号包含表头。</p>
+            <p>同一配方可能对应不同实验条件，因此按行保留记录。含 Ga、In 等元素并不表示材料在液态下超导。</p>
+          </details>
+          <div class="atlas-presets" role="group" aria-label="快捷检索（最低 Tc 为 0 K）">
+            <button type="button" class="atlas-chip" data-sample-elements="Ga,In" aria-pressed="true">Ga + In</button>
+            <button type="button" class="atlas-chip" data-sample-elements="Ga,Sn" aria-pressed="false">Ga + Sn</button>
+            <button type="button" class="atlas-chip" data-sample-elements="In,Sn" aria-pressed="false">In + Sn</button>
+            <button type="button" class="atlas-chip" data-sample-elements="" aria-pressed="false">全部记录</button>
+          </div>
         </div>
       </form>
 
       <div class="atlas-results-head">
-        <div><h3 id="sample-results-title" tabindex="-1">样本记录</h3><p id="sample-status" role="status">打开样本馆后读取本地数据。</p></div>
+        <div><h3 id="sample-results-title" tabindex="-1">样本记录</h3><p id="sample-status" role="status"></p></div>
         <button type="button" class="text-button atlas-board-link" id="sample-jump-board">查看对照 ↓</button>
       </div>
-      <div class="atlas-cards" id="sample-cards" aria-label="匹配的样本"></div>
-      <div class="dataset-pagination" id="sample-pagination" aria-label="样本分页" hidden>
+      <div class="atlas-cards" id="sample-cards" role="group" aria-labelledby="sample-results-title"></div>
+      <div class="dataset-pagination" id="sample-pagination" role="group" aria-label="样本分页" hidden>
         <button class="btn btn-secondary btn-sm" id="sample-prev" type="button">上一页</button>
         <span id="sample-page"></span>
         <button class="btn btn-secondary btn-sm" id="sample-next" type="button">下一页</button>
@@ -43,28 +47,25 @@
     </div>
 
     <aside class="panel atlas-board" id="sample-board" aria-labelledby="sample-board-title" tabindex="-1">
-      <span class="atlas-overline" lang="en">COMPARISON BOARD</span>
       <div class="atlas-board-head">
         <h3 id="sample-board-title">样本对照</h3>
         <span id="sample-selected-count" class="atlas-counter" role="status" aria-label="已选记录">0 / 4</span>
       </div>
       <div id="sample-selected"></div>
       <div class="atlas-board-actions">
-        <button type="button" class="btn btn-primary" id="sample-export" disabled>下载 SVG 对照图 ↓</button>
+        <button type="button" class="btn btn-primary" id="sample-export" disabled>下载 SVG 对照图</button>
         <button type="button" class="btn btn-secondary" id="sample-copy" disabled>复制文字摘要</button>
         <button type="button" class="text-button" id="sample-to-batch" disabled>将配方加入批量预测 →</button>
+        <div id="sample-copy-manual" hidden>
+          <label for="sample-summary">请手动复制摘要：</label>
+          <textarea id="sample-summary" readonly></textarea>
+        </div>
+        <details class="context-help">
+          <summary>对照说明</summary>
+          <p>可以跨页选择记录。条形从 0 K 起按同一尺度绘制；SVG 和文字摘要都附数据来源、CSV 行号及单位。</p>
+          <p>对照图在本机生成。刷新页面后需要重新选择样本。</p>
+        </details>
       </div>
-      <div id="sample-copy-manual" hidden>
-        <label for="sample-summary">浏览器未允许自动复制，请手动复制：</label>
-        <textarea id="sample-summary" readonly></textarea>
-      </div>
-      <p class="atlas-board-note">图卡和摘要均附数据来源、CSV 行号及单位。仅在本机生成，刷新页面会清空选择。</p>
     </aside>
   </div>
-
-  <details class="atlas-source">
-    <summary>这些温度从哪里来？</summary>
-    <p>样本来自 LM-based-SC 的冻结副本 <code>data/superconductors.csv</code>。温度取自 <code>Tc_K</code>（K），元素百分比按数据中的原子分数展示。CSV 行号包含表头，方便回查。</p>
-    <p>这些是数据集记录值，不是模型预测。含 Ga、In 等元素不表示材料在液态下超导。同一配方可能对应不同实验条件，因此保留每条原始记录。</p>
-  </details>
 </section>

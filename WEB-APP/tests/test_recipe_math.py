@@ -10,10 +10,9 @@ from utils.recipe_masses import MOLAR_MASS
 
 
 def recipe(basis="wt", pairs=(("In", 25), ("Ga", 75)), **fields):
-    return {
-        "basis": basis, "sample_mass_g": 3.75,
-        "components": [{"element": e, "percent": p} for e, p in pairs], **fields,
-    }
+    if "fixed_component" not in fields:
+        fields.setdefault("sample_mass_g", 3.75)
+    return {"basis": basis, "components": [{"element": e, "percent": p} for e, p in pairs], **fields}
 
 
 def sweep(**fields):
@@ -36,12 +35,14 @@ def test_binary_conversion_and_round_trip(basis):
     wt_in = 25 if basis == "wt" else 100 * 25 * indium / (25 * indium + 75 * ga)
     at_in = 25 if basis == "at" else 100 * 25 * ga / (25 * ga + 75 * indium)
     plan = build_plan(recipe(basis, model_key="ignored"))
-    assert set(plan) == {"basis", "sample_mass_g", "elements", "sweep", "rows", "skipped", "model"}
+    assert set(plan) == {"basis", "sample_mass_g", "fixed_component", "elements", "sweep",
+                         "rows", "skipped", "skipped_mass", "model"}
     assert (plan["basis"], plan["sample_mass_g"], plan["elements"]) == (basis, 3.75, ["In", "Ga"])
-    assert plan["sweep"] is plan["model"] is None
-    assert plan["skipped"] == 0
+    assert plan["fixed_component"] is plan["sweep"] is plan["model"] is None
+    assert plan["skipped"] == plan["skipped_mass"] == 0
     row, = plan["rows"]
-    assert set(row) == {"offset", "delta_pct", "components", "predicted_tc_k"}
+    assert set(row) == {"offset", "delta_pct", "sample_mass_g", "components", "predicted_tc_k"}
+    assert row["sample_mass_g"] == plan["sample_mass_g"]
     assert (row["offset"], row["delta_pct"], row["predicted_tc_k"]) == (0, 0, None)
     parts = row["components"]
     assert [c["element"] for c in parts] == ["In", "Ga"]
@@ -84,12 +85,56 @@ def test_sweep_in_input_percentage_points(basis):
         assert_conservation(parts, 3.75)
 
 
+def test_equivalent_wt_and_at_recipes_give_the_same_fixed_component_weighing():
+    anchor = {"element": "Ga", "mass_g": 7.5}
+    mol_ga, mol_in = 75 / MOLAR_MASS["Ga"], 25 / MOLAR_MASS["In"]
+    at_ga = 100 * mol_ga / (mol_ga + mol_in)
+    for basis, ga in (("wt", 75), ("at", at_ga)):
+        plan = build_plan(recipe(basis, [("In", 100 - ga), ("Ga", ga)], fixed_component=anchor))
+        assert plan["sample_mass_g"] is None and plan["fixed_component"] == anchor
+        assert plan["skipped"] == plan["skipped_mass"] == 0
+        row, = plan["rows"]
+        assert row["offset"] == row["delta_pct"] == 0 and row["predicted_tc_k"] is None
+        assert row["sample_mass_g"] == pytest.approx(10)
+        indium, gallium = row["components"]
+        assert gallium["mass_g"] == 7.5 and indium["mass_g"] == pytest.approx(2.5)
+        assert gallium["wt_pct"] == pytest.approx(75) and gallium["at_pct"] == pytest.approx(at_ga)
+        assert_conservation(row["components"], row["sample_mass_g"])
+
+
+@pytest.mark.parametrize("basis", ["wt", "at"])
+@pytest.mark.parametrize("anchor", ["Ga", "In", "Sn"])  # varied, balanced, or unchanged in the input basis
+def test_fixed_component_sweep_uses_each_rows_weight_fraction(basis, anchor):
+    pairs = [("Sn", 10), ("In", 60), ("Ga", 30)]
+    payload = recipe(basis, pairs, sweep=sweep(), fixed_component={"element": anchor, "mass_g": 7.5})
+    original = deepcopy(payload)
+    plan = build_plan(payload)
+    assert payload == original
+    assert plan["skipped"] == plan["skipped_mass"] == 0
+    assert [r["offset"] for r in plan["rows"]] == [-2, -1, 0, 1, 2]
+    for row in plan["rows"]:
+        delta = row["offset"] * 2.5
+        percentages = {"Sn": 10, "In": 60 - delta, "Ga": 30 + delta}
+        weights = {e: p * MOLAR_MASS[e] if basis == "at" else p for e, p in percentages.items()}
+        expected_mass = 7.5 * fsum(weights.values()) / weights[anchor]
+        assert row["sample_mass_g"] == pytest.approx(expected_mass, rel=1e-14)
+        assert row["delta_pct"] == delta and row["predicted_tc_k"] is None
+        assert [c["element"] for c in row["components"]] == list(percentages)
+        for c in row["components"]:
+            element = c["element"]
+            assert c[f"{basis}_pct"] == percentages[element]
+            if element == anchor:
+                assert c["mass_g"] == 7.5  # never reconstruct the given mass from a rounded fraction
+        assert_conservation(row["components"], row["sample_mass_g"])
+
+
 @pytest.mark.parametrize("basis", ["wt", "at"])
 def test_sweep_keeps_pure_endpoints_and_skips_outside(basis):
     plan = build_plan(recipe(basis, [("Ga", 0), ("In", 100)], sweep=sweep(step=100)))
     assert [r["offset"] for r in plan["rows"]] == [0, 1]
-    assert plan["skipped"] == 3
+    assert (plan["skipped"], plan["skipped_mass"]) == (3, 0)
     for row, expected in zip(plan["rows"], ([0, 100], [100, 0])):
+        assert row["sample_mass_g"] == plan["sample_mass_g"]
         parts = row["components"]
         assert [c["wt_pct"] for c in parts] == [c["at_pct"] for c in parts] == expected
         assert_conservation(parts, 3.75)
@@ -107,6 +152,52 @@ def test_minimum_step_does_not_permit_negative_percentages():
     plan = build_plan(recipe(pairs=[("Ga", 0), ("In", 0), ("Sn", 100)], sweep=sweep(step=1e-6, each_side=5)))
     assert [r["offset"] for r in plan["rows"]] == [0]
     assert plan["skipped"] == 10
+
+
+@pytest.mark.parametrize("basis", ["wt", "at"])
+@pytest.mark.parametrize(("wt_ga", "grams"), [(70, 700000), (0.0003, 3), (1e-10, 1e-6)])
+def test_fixed_mass_inclusive_total_cap_and_feasible_traces(basis, wt_ga, grams):
+    ga = wt_ga
+    if basis == "at":
+        n_ga, n_in = wt_ga / MOLAR_MASS["Ga"], (100 - wt_ga) / MOLAR_MASS["In"]
+        ga = 100 * n_ga / (n_ga + n_in)
+    fixed = {"element": "Ga", "mass_g": grams}
+    payload = recipe(basis, [("Ga", ga), ("In", 100 - ga)], fixed_component=fixed)
+    row, = build_plan(payload)["rows"]
+    assert row["sample_mass_g"] <= 1e6
+    assert row["sample_mass_g"] == pytest.approx(1e6, rel=1e-15)
+    assert row["components"][0]["mass_g"] == grams
+    assert_conservation(row["components"], row["sample_mass_g"])
+    fixed["mass_g"] = grams * (1 + 1e-12)  # A real excess, not a few ulps of conversion roundoff.
+    with pytest.raises(ValueError, match="总质量"):
+        build_plan(payload)
+
+
+@pytest.mark.parametrize(("mass", "trace"), [(0.119, 0), (1000, 5e-324)])
+def test_fixed_mass_with_zero_or_subnormal_companion(mass, trace):
+    payload = recipe(pairs=[("In", trace), ("Ga", 100)], fixed_component={"element": "Ga", "mass_g": mass})
+    row, = build_plan(payload)["rows"]
+    assert row["sample_mass_g"] == mass
+    assert [c["mass_g"] for c in row["components"]] == [mass * trace / 100, mass]
+    assert_conservation(row["components"], mass)
+
+
+@pytest.mark.parametrize("basis", ["wt", "at"])
+def test_anchor_already_at_total_cap_leaves_no_mass_even_for_a_trace(basis):
+    payload = recipe(basis, [("Ga", 100), ("In", 5e-324)], fixed_component={"element": "Ga", "mass_g": 1e6})
+    with pytest.raises(ValueError, match="总质量"):
+        build_plan(payload)
+
+
+@pytest.mark.parametrize("basis", ["wt", "at"])
+def test_pure_anchor_at_maximum_mass_has_no_feasible_controls(basis):
+    payload = recipe(basis, [("Ga", 100), ("In", 0)], fixed_component={"element": "Ga", "mass_g": 1e6},
+                     sweep=sweep(vary="In", balance="Ga"))
+    plan = build_plan(payload)
+    assert (plan["skipped"], plan["skipped_mass"]) == (4, 2)
+    row, = plan["rows"]
+    assert row["offset"] == 0 and row["sample_mass_g"] == 1e6
+    assert [c["mass_g"] for c in row["components"]] == [1e6, 0]
 
 
 @pytest.mark.parametrize("mass", [1e-6, 1e6])
@@ -137,9 +228,11 @@ def test_invalid_recipe(payload):
 
 
 @pytest.mark.parametrize("mass", [None, True, 0, -1, 9.99e-7, 1_000_001, "2", [], float("nan"), float("-inf"), 10**400])
-def test_invalid_mass(mass):
+@pytest.mark.parametrize("mode", ["sample_mass_g", "fixed_component"])
+def test_invalid_mass(mass, mode):
+    value = mass if mode == "sample_mass_g" else {"element": "Ga", "mass_g": mass}
     with pytest.raises(ValueError, match="质量"):
-        build_plan(recipe(sample_mass_g=mass))
+        build_plan(recipe(**{mode: value}))
 
 
 @pytest.mark.parametrize("settings", [

@@ -1,8 +1,7 @@
 <section class="section" id="section-recipes" aria-labelledby="recipe-heading">
   <header class="atlas-cover atlas-masthead">
-    <span class="atlas-overline" lang="en">LMSC &nbsp;/&nbsp; RECIPE PLANNER</span>
     <h2 id="recipe-heading">配方设计</h2>
-    <p>比较小幅调配后每种元素需要称多少克，再决定做哪几组。称量不需要模型。</p>
+    <p>调整配比，比较每份用量。</p>
     <button type="button" class="atlas-chip recipe-jump" id="recipe-jump" hidden>查看称量单 ↓</button>
   </header>
 
@@ -14,7 +13,6 @@
     <form id="recipe-form" class="panel recipe-editor" aria-labelledby="recipe-editor-heading" novalidate>
       <h3 id="recipe-editor-heading" class="panel-title">基准配方 <span class="panel-caption">2–6 种元素</span></h3>
       <div class="recipe-presets" role="group" aria-label="选择配方起点">
-        <span>快捷开始</span>
         <button type="button" id="recipe-example-ga-in" class="atlas-chip">Ga–In 算例</button>
         <button type="button" id="recipe-example-ga-in-sn" class="atlas-chip">Ga–In–Sn 研究配比</button>
       </div>
@@ -29,11 +27,26 @@
           </select>
         </div>
         <div class="form-group">
+          <label for="recipe-mass-mode">质量条件</label>
+          <select id="recipe-mass-mode">
+            <option value="total">每份总质量</option>
+            <option value="component">固定单个元素质量</option>
+          </select>
+        </div>
+        <div id="recipe-total-mass-field" class="form-group full">
           <label for="recipe-mass">每份总质量（g）</label>
           <input id="recipe-mass" type="number" inputmode="decimal" step="any" min="0.000001" max="1000000" value="10" required>
         </div>
+        <div id="recipe-fixed-element-field" class="form-group" hidden>
+          <label for="recipe-fixed-element">固定元素</label>
+          <select id="recipe-fixed-element" required disabled><option value="">选择固定元素</option></select>
+        </div>
+        <div id="recipe-fixed-mass-field" class="form-group" hidden>
+          <label for="recipe-fixed-mass">该元素每份质量（g）</label>
+          <input id="recipe-fixed-mass" type="number" inputmode="decimal" step="any" min="0.000001" max="1000000" aria-describedby="recipe-fixed-hint" required disabled>
+        </div>
       </div>
-      <p id="recipe-basis-hint" class="research-note">切换基准会换算基准组成，并关闭旧梯度。</p>
+      <p id="recipe-fixed-hint" hidden>每份固定该元素的克数，总质量按配比换算。</p>
       <div class="recipe-component-head" aria-hidden="true"><span>元素</span><span id="recipe-unit">含量（wt%）</span></div>
       <div id="recipe-components"></div>
       <div class="recipe-line">
@@ -53,11 +66,19 @@
       </div>
       <button type="submit" class="btn btn-primary" id="recipe-generate" disabled>生成称量单</button>
       <p id="recipe-status" class="research-note" role="status"></p>
+      <details class="context-help">
+        <summary>称量说明</summary>
+        <p id="recipe-source-detail"></p>
+        <p id="recipe-basis-hint">wt% 按质量计，at% 按原子数计。切换基准会换算组成，并关闭旧梯度。</p>
+        <p>用量按名义质量计算，不计纯度和损耗。表格显示舍入值，CSV 保留更多位数。</p>
+        <p>换算采用 periodictable 2.1.0 原子量表；无标准原子量时使用代表质量数。</p>
+        <p>ΔTc 是同一模型下各份与基准的预测温差，不是实测值。</p>
+      </details>
     </form>
 
     <section class="panel recipe-sheet" aria-labelledby="recipe-sheet-heading">
       <h3 id="recipe-sheet-heading" class="panel-title" tabindex="-1">称量单 <span class="panel-caption" id="recipe-count"></span></h3>
-      <p id="recipe-empty" class="recipe-placeholder">先生成称量单，再勾选要配制的份数或预测 Tc。</p>
+      <p id="recipe-empty" class="recipe-placeholder">尚未生成称量单。</p>
       <div id="recipe-result" hidden>
         <p id="recipe-summary"></p>
         <p id="recipe-skipped" role="status" hidden></p>
@@ -68,14 +89,13 @@
           <div><strong id="recipe-selection" role="status"></strong><p id="recipe-totals"></p></div>
           <button type="button" id="recipe-export" class="btn btn-secondary btn-sm" disabled>导出所选称量 CSV ↓</button>
         </div>
-        <p class="research-note">克数为未计纯度和损耗的名义质量；表中数值已舍入，CSV 保留更多位数。换算使用 periodictable 2.1.0 冻结表；无标准原子量的元素采用代表质量数。</p>
       </div>
       <div class="recipe-model-block">
         <div class="recipe-model-actions">
           <div class="form-group"><label for="recipe-model">预测模型（可选）</label><select id="recipe-model" disabled><option value="">等待读取</option></select></div>
           <button type="button" id="recipe-predict" class="btn btn-secondary" disabled>预测各份 Tc</button>
         </div>
-        <p class="research-note" id="recipe-no-model" hidden>暂无可用于配方预测的本地模型，仍可称量和导出。 <button type="button" class="text-button" id="recipe-train" data-open-tab="train">前往训练 →</button></p>
+        <p id="recipe-no-model" hidden><button type="button" class="text-button" id="recipe-train" data-open-tab="train">前往训练 →</button></p>
         <p class="research-note" id="recipe-prediction-status" role="status"></p>
       </div>
     </section>

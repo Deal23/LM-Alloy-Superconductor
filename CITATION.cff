@@ -1,13 +1,11 @@
 cff-version: 1.2.0
-message: "If this repository is helpful for your research, please cite the associated article."
+message: "The preferred citation for the published work is the article listed below."
 title: "LM-Alloy-Superconductor"
-version: 0.1.0
 authors:
   - family-names: Hua
     given-names: Chen
   - family-names: Liu
     given-names: Jing
-doi: 10.1007/s10853-025-11121-z
 url: "https://github.com/Deal23/LM-Alloy-Superconductor"
 preferred-citation:
   type: article

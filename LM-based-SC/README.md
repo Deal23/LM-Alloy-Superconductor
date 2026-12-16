@@ -1,8 +1,8 @@
 # LM-based SC
 
-基于化学组成预测超导转变温度 Tc，涵盖合金与金属–非金属化合物。 [项目总览](../README.md)
+从化学组成预测超导临界温度（Tc）。当前实现以加权 ExtraTrees 为基线，用于构建数据、评估模型和搜索候选组成。[仓库总览](../README.md)
 
-项目从论文工作流发展而来，以加权 ExtraTrees 为基线，支持数据构建、评估、配方预测、组成搜索与可视化。
+**研究状态：在研，尚未发表。** 本目录是继 [2025 年论文](../JMaterSci_2025_60/)之后开展的研究，按阶段整理公开，不与研究进度实时同步。当前的数据筛选、模型设定和搜索策略不代表最终思路或结论。
 
 ## 范围与数据
 
@@ -10,8 +10,7 @@
 - 按元素组成排除含 H 或 O 的记录，保留符合筛选规则的纯金属。
 - 排除 Tc > 2 K 的纯 Ga 记录。
 - 排除已核实的单层 FeSe 薄膜、高压及存疑记录，详见[数据说明](data/README.md)。
-- 源数据来自 `JMaterSci_2025_60/data/processed/mdr_clean.csv`。最终数据 12,290 行、8,076 个唯一化学式、81 个元素原子分数特征，目标为 `Tc_K`。
-- 使用当前数据训练模型后进行预测。
+- 源数据来自 `JMaterSci_2025_60/data/processed/mdr_clean.csv`。当前公开数据有 12,290 行、8,076 个唯一化学式、81 个元素原子分数特征，目标为 `Tc_K`。
 
 ## 快速开始
 
@@ -43,26 +42,6 @@ python -m lmsc predict --phase-diagram --elements Ga In Ag
 
 命令说明：`python -m lmsc --help`、`python -m lmsc predict --help`。训练与预测输出写入 `models/` 和 `results/`。
 
-## 结构
-
-```text
-LM-based-SC/
-├── lmsc/             # 核心数据与训练模块；统一入口 python -m lmsc
-│   ├── discovery/    # 预测、组成搜索与扫描
-│   └── analysis/     # 数据、模型与结果分析
-├── data/             # 数据集及资产校验清单
-├── models/           # 特征顺序、模型说明、本地模型
-├── results/          # 本地生成，不纳入 Git
-│   ├── data/         # 数据分析图表
-│   ├── training/     # 评估、调参、异常诊断图表
-│   └── predictions/  # 预测、搜索及组成图
-├── tests/
-├── docs/             # 方法与开发说明
-└── config/           # 完整研究环境与轻量测试依赖
-```
-
-共享路径集中在 `lmsc/paths.py`，结果按分析任务组织。
-
 ## 数据与预测
 
 - 直接使用已清洗源表中的组成，不重复转换质量百分比；详见[数据说明](data/README.md)。
@@ -74,6 +53,6 @@ LM-based-SC/
 
 ## 方法来源与许可
 
-本项目基于 Chen Hua, Jing Liu. *Tree model machine learning to identify liquid metal-based alloy superconductor*. **J Mater Sci 60**, 11857–11877 (2025)。https://doi.org/10.1007/s10853-025-11121-z
+前期已发表工作：Chen Hua, Jing Liu. *Tree model machine learning to identify liquid metal-based alloy superconductor*. **Journal of Materials Science** 60, 11857–11877 (2025). [DOI](https://doi.org/10.1007/s10853-025-11121-z)。引用本目录的阶段性实现时，可另注明仓库提交号。
 
 引用元数据见 [CITATION.cff](CITATION.cff)，论文实现见 [JMaterSci_2025_60](../JMaterSci_2025_60/)。代码使用 [MIT License](LICENSE)，第三方材料遵循各自许可。

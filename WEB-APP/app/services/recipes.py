@@ -4,6 +4,9 @@ from math import fsum, ulp
 
 from utils.recipe_masses import MOLAR_MASS
 
+_MIN_MASS_G = 1e-6
+_MAX_MASS_G = 1e6
+
 
 def _number(value, low, high, label):
     # Check JSON number types and bounds before casting (bool and huge ints included).
@@ -26,6 +29,21 @@ def _read_components(components):
             raise ValueError(f"元素 {element} 重复")
         parts[element] = _number(component.get("percent"), 0, 100, f"{element} 的百分比")
     return parts
+
+
+def _read_mass(payload, parts):
+    if ("sample_mass_g" in payload) == ("fixed_component" in payload):
+        raise ValueError("请在样品总质量（sample_mass_g）和固定组分质量（fixed_component）中只提供一项")
+    if "sample_mass_g" in payload:
+        return _number(payload["sample_mass_g"], _MIN_MASS_G, _MAX_MASS_G, "每份样品质量（g）"), None
+    fixed = payload["fixed_component"]
+    if not isinstance(fixed, dict):
+        raise ValueError("固定组分必须是包含元素（element）和质量（mass_g）的对象")
+    element = fixed.get("element")
+    if not isinstance(element, str) or element not in parts:
+        raise ValueError("固定质量的元素必须属于当前配方，请从组分中选择一个元素")
+    mass = _number(fixed.get("mass_g"), _MIN_MASS_G, _MAX_MASS_G, f"固定组分 {element} 的质量（g）")
+    return None, {"element": element, "mass_g": mass}
 
 
 def _read_sweep(sweep, parts):
@@ -68,20 +86,42 @@ def _shift(percent, delta):
     return shifted
 
 
-def _weigh(basis, mass, parts):
+class _InfeasibleMass(ValueError):
+    """The row is compositionally valid but cannot realize the fixed mass."""
+
+
+def _fixed_total(fixed, wt_pct, parts):
+    element, grams = fixed["element"], fixed["mass_g"]
+    if wt_pct == 0:
+        raise _InfeasibleMass(f"基准配方中 {element} 的质量占比为 0 或低于计算精度，请提高其比例或更换固定组分。")
+    # Compare in percentage points before dividing: tiny positive traces can underflow as fractions.
+    min_pct = grams / (_MAX_MASS_G / 100)
+    # At the cap the anchor leaves no mass for another element, even if that trace rounded away in wt%.
+    no_headroom = grams == _MAX_MASS_G and any(p > 0 for e, p in parts.items() if e != element)
+    if no_headroom or wt_pct < min_pct - 4 * ulp(min_pct):  # Tolerate conversion roundoff at equality.
+        raise _InfeasibleMass(f"按固定组分 {element} 的质量计算，基准样品总质量会超过 {_MAX_MASS_G:.0f} g，"
+                              "请减小固定质量或提高该元素的比例。")
+    return min(_MAX_MASS_G, grams / (wt_pct / 100))
+
+
+def _weigh(basis, mass, parts, fixed):
     if basis == "wt":
         amounts = {e: p / MOLAR_MASS[e] for e, p in parts.items()}
     else:
         amounts = {e: p * MOLAR_MASS[e] for e, p in parts.items()}
     total = fsum(amounts.values())
-    components = []
-    for element, percent in parts.items():
-        converted = (amounts[element] / total) * 100
-        wt, at = (percent, converted) if basis == "wt" else (converted, percent)
-        components.append({
-            "element": element, "wt_pct": wt, "at_pct": at, "mass_g": mass * (wt / 100),
-        })
-    return components
+    converted = {e: (amount / total) * 100 for e, amount in amounts.items()}
+    wt, at = (parts, converted) if basis == "wt" else (converted, parts)
+    if fixed is None:
+        grams = {e: mass * (p / 100) for e, p in wt.items()}
+    else:
+        anchor = fixed["element"]
+        mass = _fixed_total(fixed, wt[anchor], parts)
+        # Scale before division to retain representable masses of trace components.
+        grams = {e: mass * p / 100 for e, p in wt.items()}
+        grams[anchor] = fixed["mass_g"]
+    components = [{"element": e, "wt_pct": wt[e], "at_pct": at[e], "mass_g": grams[e]} for e in parts]
+    return mass, components
 
 
 def build_plan(payload):
@@ -91,13 +131,14 @@ def build_plan(payload):
     basis = payload.get("basis")
     if not isinstance(basis, str) or basis not in ("wt", "at"):
         raise ValueError("配方基准必须为 wt 或 at")
-    mass = _number(payload.get("sample_mass_g"), 1e-6, 1e6, "每份样品质量（g）")
     base = _read_components(payload.get("components"))
+    mass, fixed = _read_mass(payload, base)
     sweep = _read_sweep(payload.get("sweep"), base)
     _check_total(base, sweep)
 
     n = sweep["each_side"] if sweep else 0
     rows = []
+    skipped_mass = 0
     for offset in range(-n, n + 1):
         parts, delta = base, 0.0
         if offset:
@@ -107,11 +148,18 @@ def build_plan(payload):
             if not (0 <= v <= 100 and 0 <= b <= 100):
                 continue
             parts = {**base, vary: v, balance: b}
+        try:
+            row_mass, components = _weigh(basis, mass, parts, fixed)
+        except _InfeasibleMass:
+            if offset == 0:
+                raise
+            skipped_mass += 1
+            continue
         rows.append({
-            "offset": offset, "delta_pct": delta, "components": _weigh(basis, mass, parts),
-            "predicted_tc_k": None,
+            "offset": offset, "delta_pct": delta, "sample_mass_g": row_mass,
+            "components": components, "predicted_tc_k": None,
         })
     return {
-        "basis": basis, "sample_mass_g": mass, "elements": list(base), "sweep": sweep,
-        "rows": rows, "skipped": 2 * n + 1 - len(rows), "model": None,
+        "basis": basis, "sample_mass_g": mass, "fixed_component": fixed, "elements": list(base), "sweep": sweep,
+        "rows": rows, "skipped": 2 * n + 1 - len(rows), "skipped_mass": skipped_mass, "model": None,
     }

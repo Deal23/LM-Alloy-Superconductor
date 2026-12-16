@@ -28,15 +28,17 @@ const SampleAtlas = (() => {
       return { color, pct, label: escapeHtml(element) };
     });
     const bars = parts.map(p => `<i class="ink-${p.color}" style="flex-grow:${p.pct}"></i>`).join('');
-    const legend = parts.map(p => `<li><i class="ink-${p.color}"></i>${p.label} ${p.pct}%</li>`).join('');
+    const legend = parts.map(p => `<li><i class="ink-${p.color}"></i>${p.label} ${p.pct} at%</li>`).join('');
     const row = Number(sample.row);
-    return `<article class="atlas-card">
-      <div class="atlas-card-meta"><span>CSV · 第 ${row} 行</span><span>${parts.length} 种元素</span></div>
-      <h4 class="atlas-formula" aria-label="${escapeHtml(sample.formula)}">${formulaMarkup(sample.formula)}</h4>
+    return `<article class="atlas-card" aria-labelledby="sample-formula-${row}">
+      <h4 class="atlas-formula" id="sample-formula-${row}" aria-label="${escapeHtml(sample.formula)}">${formulaMarkup(sample.formula)}</h4>
       <div class="atlas-reading"><span>记录 Tc</span><strong>${escapeHtml(sample.tc_k)}<small> K</small></strong></div>
-      <div class="atlas-stack" aria-hidden="true">${bars}</div>
-      <ul class="atlas-legend" aria-label="原子组成百分比">${legend}</ul>
-      <div class="atlas-card-actions"><button type="button" class="atlas-pick" data-pick-row="${row}"></button>${typeof RecipePlanner !== 'undefined' && parts.length >= 2 && parts.length <= 6 ? `<button type="button" class="text-button" data-recipe-row="${row}" aria-label="以第 ${row} 行的原子组成为基准配样">以此配样 →</button>` : ''}</div>
+      <details class="atlas-composition">
+        <summary>原子组成 <span>· CSV 第 ${row} 行</span></summary>
+        <div class="atlas-stack" aria-hidden="true">${bars}</div>
+        <ul class="atlas-legend" aria-label="原子百分比">${legend}</ul>
+      </details>
+      <div class="atlas-card-actions"><button type="button" class="atlas-pick" data-pick-row="${row}"></button>${typeof RecipePlanner !== 'undefined' && parts.length >= 2 && parts.length <= 6 ? `<button type="button" class="text-button" data-recipe-row="${row}" aria-label="以此配样：CSV 第 ${row} 行">以此配样 →</button>` : ''}</div>
     </article>`;
   }
 
@@ -44,9 +46,10 @@ const SampleAtlas = (() => {
     $$('#sample-cards [data-pick-row]').forEach(button => {
       const row = Number(button.dataset.pickRow), picked = selected.has(row);
       button.setAttribute('aria-pressed', String(picked));
-      button.setAttribute('aria-label', `${picked ? '移出' : '加入'}对照：CSV 第 ${row} 行`);
       button.disabled = !picked && selected.size >= limit;
-      button.textContent = picked ? '✓ 已加入对照' : button.disabled ? '对照已满' : '＋ 加入对照';
+      const label = button.disabled ? '对照已满' : '加入对照';
+      button.setAttribute('aria-label', `${label}：CSV 第 ${row} 行`);
+      button.textContent = picked ? `✓ ${label}` : label;
       button.closest('article').classList.toggle('is-picked', picked);
     });
   }
@@ -59,9 +62,9 @@ const SampleAtlas = (() => {
     $('sample-jump-board').textContent = `查看对照（${samples.length}）↓`;
     $('sample-selected').innerHTML = samples.length ? samples.map(s => `<div class="atlas-comparison">
       <div class="atlas-comparison-head"><strong>${formulaMarkup(s.formula)}</strong><button type="button" data-remove-row="${s.row}" aria-label="移出对照：CSV 第 ${s.row} 行">×</button></div>
-      <div class="atlas-comparison-data"><span>CSV · 第 ${s.row} 行</span><b>${s.tc_k} K</b></div>
+      <div class="atlas-comparison-data"><span>CSV 第 ${s.row} 行</span><b>Tc ${s.tc_k} K</b></div>
       <div class="atlas-scale" aria-hidden="true"><i style="width:${max ? s.tc_k / max * 100 : 0}%"></i></div>
-    </div>`).join('') : '<p class="atlas-board-empty">点击记录上的<strong>「加入对照」</strong>，可跨页选取最多 4 条记录，在同一尺度上比较 Tc。</p>';
+    </div>`).join('') : '<p class="atlas-board-empty">在样本卡上选择「加入对照」，即可比较记录 Tc。</p>';
     for (const id of ['sample-copy', 'sample-export', 'sample-to-batch']) $(id).disabled = !samples.length;
     $('sample-copy-manual').hidden = true;
     syncPicks();
@@ -104,8 +107,9 @@ const SampleAtlas = (() => {
       const data = await fetchJson(`/api/dataset/builtin/samples?${query}`);
       if (id !== requestId) return; // A newer filter was applied before this response arrived.
       result = data;
-      const scope = criteria.elements ? criteria.elements.split(',').join(' + ') : '全部元素';
-      $('sample-status').textContent = `${scope} · Tc ≥ ${criteria.minTc} K · ${data.total.toLocaleString()} 条匹配 · 按记录 Tc 降序`;
+      const scope = criteria.elements.split(',').join(' + ');
+      $('sample-status').textContent = [`${data.total.toLocaleString()} 条记录`, scope,
+        criteria.minTc > 0 ? `Tc ≥ ${criteria.minTc} K` : '', '按 Tc 降序'].filter(Boolean).join(' · ');
       $('sample-cards').innerHTML = data.samples.length ? data.samples.map(card).join('') :
         '<div class="atlas-empty"><strong>没有符合条件的记录</strong><p>试试减少元素，或降低最低 Tc。</p><button type="button" class="text-button" data-sample-reset>查看全部记录 →</button></div>';
       syncPicks();
