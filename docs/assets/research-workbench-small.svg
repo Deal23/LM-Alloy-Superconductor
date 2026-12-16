@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="170" viewBox="0 0 480 170" role="img" aria-labelledby="t d">
+  <title id="t">从配方到转变曲线</title>
+  <desc id="d">合成 R–T 演示，并非实测。七个点，正常态参考区间为 6–8 K，50% 判据为 4.75 K。</desc>
+  <rect width="480" height="170" rx="12" fill="#123a36"/>
+  <g font-family="system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+    <text x="22" y="38" font-size="27" font-weight="650" fill="#eff6ec">从配方到转变曲线</text>
+    <text x="456" y="35" text-anchor="end" font-size="16" fill="#cae4d0">R–T · 合成演示</text>
+    <rect x="328" y="61" width="128" height="68" fill="#d5ecb8" opacity=".12"/>
+    <path d="M72 61v68h384" fill="none" stroke="#a3b9a9"/>
+    <path d="M72 96h176v33" fill="none" stroke="#eabd73" stroke-dasharray="4 5"/>
+    <polyline points="72,126 136,126 200,114 264,90 328,66 392,66 456,66" fill="none" stroke="#bcebc7" stroke-width="3.4" stroke-linejoin="round"/>
+    <circle cx="248" cy="96" r="4.5" fill="#ffcf80"/>
+    <g fill="#d2e6d8" font-size="15"><text x="14" y="98">½ Rₙ</text><text x="72" y="152">2 K</text><text x="248" y="152" text-anchor="middle">4.75 K</text><text x="456" y="152" text-anchor="end">8 K</text></g>
+  </g>
+</svg>

@@ -107,6 +107,21 @@ test('model details open an accessible dialog without a second request', () => {
   assert.match(body, /&lt;kept as text&gt;/);
 });
 
+test('downloadable R–T example reproduces the documented readings in both sweep directions', () => {
+  const assets = path.join(__dirname, '../app/static');
+  const context = vm.createContext({TextEncoder});
+  vm.runInContext(fs.readFileSync(path.join(assets, 'transition-math.js'), 'utf8'), context);
+  const math = vm.runInContext('TransitionMath', context);
+  const [heading, ...rows] = fs.readFileSync(path.join(assets, 'examples/rt-synthetic.csv'), 'utf8').trim().split(/\r?\n/);
+  for (const samples of [rows, [...rows].reverse()]) {
+    const result = math.analyze(math.parse([heading, ...samples].join('\n')), 6, 8);
+    assert.equal(result.refCount, 3);
+    for (const [key, expected] of Object.entries({normal: 1, tc10: 3.5, tc50: 4.75, tc90: 5.75, width: 2.25})) {
+      assert.ok(Number.isFinite(result[key]) && Math.abs(result[key] - expected) < 1e-12, key);
+    }
+  }
+});
+
 test('dataset description renders markdown safely', () => {
   const { run } = createContext();
   const html = run('renderDescriptionMarkdown("## 数据说明\\n- **目标**：`Tc_K`\\n- <img src=x onerror=alert(1)>")');

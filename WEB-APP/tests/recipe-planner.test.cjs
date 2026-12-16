@@ -20,22 +20,24 @@ function reply({basis, sample_mass_g = null, fixed_component = null, components,
     return {offset, delta_pct, sample_mass_g: grams, predicted_tc_k: model ? 2 + 2 * offset : null,
       components: parts.map(c => ({...c, mass_g: c.element === fixed_component?.element ? fixed_component.mass_g : grams * (c.wt_pct / 100)}))};
   });
-  return {basis, sample_mass_g, fixed_component, elements: components.map(c => c.element), sweep, rows, skipped: 0, skipped_mass: 0, model};
+  const elements = components.map(c => c.element), masses = {Ga: 69.723, In: 114.818, Sn: 118.71, Nb: 92.90637, Cu: 63.546, Ti: 47.867};
+  return {basis, sample_mass_g, fixed_component, elements, molar_masses_g_mol: Object.fromEntries(elements.map(e => [e, masses[e]])),
+    sweep, rows, skipped: 0, skipped_mass: 0, model};
 }
 
 function bench(withReference = false) {
   const nodes = new Map(), requests = [], exports = [], downloads = [], tabs = [], messages = [], references = [];
   const server = {options, plan: reply, allowReplace: false, confirmations: 0};
   function node(id) {
-    if (!nodes.has(id)) nodes.set(id, {id, value: '', textContent: '', innerHTML: '', dataset: {}, events: {},
-      classList: {contains: () => true}, focus() {}, querySelectorAll: () => [],
+    if (!nodes.has(id)) nodes.set(id, {id, _value: '', get value() { return this._value; }, set value(v) { this._value = String(v); },
+      textContent: '', innerHTML: '', dataset: {}, events: {},
+      validity: {valid: true, badInput: false}, classList: {contains: () => true}, focus() {}, querySelectorAll: () => [],
       addEventListener(type, fn) { this.events[type] = fn; }});
     return nodes.get(id);
   }
   const context = vm.createContext({
     Blob, document: {getElementById: node, addEventListener() {}},
     confirm() { server.confirmations++; return server.allowReplace; },
-    RecipeSheet: {toCsv(plan, offsets, source) { exports.push({plan, offsets: Array.from(offsets), source}); return '\uFEFF称量'; }},
     ...(withReference ? {RecipeReference: {setPlan: plan => references.push(plan)}} : {}),
     notify: msg => messages.push(msg), navigate: tab => tabs.push(tab), save: (blob, name) => downloads.push({blob, name}),
     async api(url, init) {
@@ -46,6 +48,12 @@ function bench(withReference = false) {
   });
   vm.runInContext(script('app.js'), context); // Use real $, $$, escapeHtml. No DOMContentLoaded event.
   vm.runInContext('fetchJson = api; switchTab = navigate; downloadBlob = save; toast = notify;', context);
+  const realSheet = vm.runInContext(`(() => {${script('recipe-sheet.js')}\nreturn RecipeSheet;})()`, context);
+  context.RecipeSheet = {...realSheet, toCsv(plan, offsets, source, reviews) {
+    const csv = realSheet.toCsv(plan, offsets, source, reviews);
+    exports.push({plan, offsets: Array.from(offsets), source, csv}); return csv;
+  }};
+  vm.runInContext(script('weigh-review.js'), context);
   const planner = vm.runInContext(script('recipe-planner.js') + '\nRecipePlanner', context);
   planner.init();
   const el = name => node(`recipe-${name}`);
@@ -56,7 +64,10 @@ function bench(withReference = false) {
     field('mass-mode', 'component', 'change'); field('fixed-element', element, 'change'); field('fixed-mass', grams);
   };
   const pick = (i, checked) => fire('table', 'change', {dataset: {recipeOffset: String(i)}, checked});
-  return {el, fire, field, percent, fixed, pick, planner, server, requests, exports, downloads, tabs, messages, references};
+  const actual = (name, value) => { const input = el(`review-${name}`); input.value = value; fire('review-form', 'input', input); };
+  const specimen = offset => field('review-specimen', String(offset), 'change');
+  const saveReview = () => fire('review-form', 'submit');
+  return {el, fire, field, percent, fixed, pick, actual, specimen, saveReview, planner, server, requests, exports, downloads, tabs, messages, references};
 }
 
 function assertCleared(w) {
@@ -79,6 +90,13 @@ test('mass controls are labeled in grams; weighing and source details are disclo
   const help = html.match(/<details\b[^>]*>([\s\S]*?)<\/details>/)[1];
   assert.match(help, /<summary>称量说明<\/summary>/);
   for (const detail of ['recipe-source-detail', 'recipe-basis-hint', 'periodictable', '舍入']) assert.ok(help.includes(detail));
+  const fields = html.match(/<fieldset id="recipe-editor-fields"[\s\S]*?id="recipe-generate"[^<]*<\/button>\s*<\/fieldset>/)[0];
+  for (const id of ['mass', 'fixed-mass', 'components', 'sweep', 'add', 'basis', 'generate']) assert.ok(fields.includes(`id="recipe-${id}"`));
+  for (const id of ['unlock', 'review-save', 'export', 'predict']) assert.ok(html.includes(`id="recipe-${id}"`) && !fields.includes(`id="recipe-${id}"`));
+  const review = html.match(/<details id="recipe-review" class="context-help">([\s\S]*?)<\/details>/)[1];
+  assert.match(review, /不上传、不写入训练数据/); assert.match(review, /刷新前.*导出 CSV/);
+  for (const name of ['specimen', 'experiment', 'tc', 'note']) assert.ok(review.includes(`<label for="recipe-review-${name}">`));
+  assert.match(review, /type="submit" id="recipe-review-save"/);
 });
 
 test('default model-free example; subset totals and CSV keep original offsets, specimen numbering and sweep', async () => {
@@ -97,7 +115,8 @@ test('default model-free example; subset totals and CSV keep original offsets, s
   assert.deepEqual(offsets, [1]); assert.equal(source, null); assert.equal(plan.rows.length, 3);
   assert.deepEqual(plan.sweep, w.requests[0].sweep);
   assert.equal(w.downloads[0].name, 'LMSC_recipe_sheet.csv');
-  assert.deepEqual(Buffer.from(await w.downloads[0].blob.arrayBuffer()), Buffer.from('\uFEFF称量'));
+  assert.deepEqual(Buffer.from(await w.downloads[0].blob.arrayBuffer()), Buffer.from(w.exports[0].csv));
+  assert.match(w.exports[0].csv, /"S03"/); assert.doesNotMatch(w.exports[0].csv, /"S01"|"S02"/);
   w.fire('table', 'change', {id: 'recipe-select-all', checked: false});
   assert.equal(w.el('export').disabled, true);
   w.fire('export'); assert.equal(w.exports.length, 1);
@@ -377,6 +396,101 @@ test('a prediction cannot substitute different weights even with the same offset
   assert.match(w.el('prediction-status').textContent, /与原单不一致.*保留无预测/);
   assert.equal(w.references.at(-1), plain); assert.equal(w.exports.at(-1).plan, plain); assert.equal(plain.model, null);
   assert.match(w.el('table').innerHTML, /总质量：12 g/); assert.doesNotMatch(w.el('table').innerHTML, /预测 Tc/);
+});
+
+test('model-free reviews are independent per specimen; selection, optional notes and one-row deletion reach the real CSV only', async () => {
+  const w = bench(); w.server.options = () => ({...options(), models: []}); await w.planner.open();
+  assert.equal(w.el('review').open, false); assert.equal(w.el('review-specimen').value, '0');
+  assert.equal(w.el('review-tc').value, ''); assert.equal(w.el('review-mass-Ga').value, '');
+  assert.match(w.el('review-masses').innerHTML, /label for="recipe-review-mass-Ga".*目标 7\.5 g/);
+  w.actual('mass-Ga', '7.2'); w.actual('mass-In', '2.8'); w.actual('experiment', 'base-id'); w.actual('tc', '0'); w.actual('note', '50% Rn'); w.saveReview();
+  assert.equal(w.el('review-result').hidden, false); assert.match(w.el('review-comparison').innerHTML, /7\.5 → 7\.2<small>Δ -0\.3/);
+  assert.match(w.el('review-comparison').innerHTML, /75 → 72<small>Δ -3/);
+  assert.match(w.el('selection').textContent, /含 1 份实称/);
+  w.pick(1, false); w.specimen(1);
+  assert.equal(w.el('review-result').hidden, true); assert.equal(w.el('review-mass-Ga').value, '');
+  assert.equal(w.el('review-tc').value, ''); assert.equal(w.el('review-note').value, '');
+  w.actual('mass-Ga', '0'); w.actual('mass-In', '3'); w.actual('experiment', 'last-id'); w.saveReview();
+  assert.match(w.el('review-status').textContent, /未勾选/); assert.match(w.el('review-count').textContent, /2 \/ 3/);
+  w.pick(-1, false); w.fire('export'); assert.match(w.exports.at(-1).csv, /"S02","base-id"/);
+  assert.match(w.exports.at(-1).csv, /50% Rn/); assert.doesNotMatch(w.exports.at(-1).csv, /last-id|"S01"/);
+  w.pick(1, true); w.specimen(0); assert.equal(w.el('review-tc').value, '0'); assert.equal(w.el('review-note').value, '50% Rn');
+  w.actual('note', 'onset'); w.saveReview(); w.fire('export'); assert.match(w.exports.at(-1).csv, /onset/);
+  assert.match(w.exports.at(-1).csv, /"S03","last-id"/); assert.doesNotMatch(w.exports.at(-1).csv, /50% Rn/);
+  w.fire('review-delete'); assert.match(w.el('review-count').textContent, /2 \/ 3/); // Cancelled confirmation.
+  w.server.allowReplace = true; w.fire('review-delete'); w.fire('export');
+  assert.doesNotMatch(w.exports.at(-1).csv, /base-id|onset/); assert.match(w.exports.at(-1).csv, /last-id/);
+  w.specimen(1); assert.equal(w.el('review-mass-Ga').value, '0'); assert.equal(w.el('review-tc').value, '');
+  assert.equal(w.requests.length, 1); // Weighing request only; never a review POST, file upload, model call or training write.
+});
+
+test('partial or invalid input never overwrites a saved record; export of other checked rows is independent', async () => {
+  const w = bench(); await w.planner.open();
+  w.actual('mass-Ga', '0'); w.saveReview(); assert.match(w.el('review-status').textContent, /In.*非负/);
+  w.actual('mass-In', '0'); w.saveReview(); assert.match(w.el('review-status').textContent, /总质量.*大于 0/);
+  w.actual('mass-Ga', '4'); w.actual('tc', '-1'); w.saveReview(); assert.match(w.el('review-status').textContent, /实测 Tc.*非负/);
+  w.actual('tc', '1e-999'); w.saveReview(); assert.match(w.el('review-count').textContent, /0 \/ 3/);
+  // A native number input containing "1e" has a blank value AND badInput=true; unlike an untouched optional field.
+  w.actual('tc', ''); w.el('review-tc').validity = {valid: false, badInput: true}; w.saveReview();
+  assert.match(w.el('review-status').textContent, /实测 Tc/); assert.equal(w.el('review-result').hidden, true);
+  w.el('review-tc').validity = {valid: true, badInput: false}; w.actual('experiment', 'original'); w.saveReview(); w.fire('export');
+  const saved = w.exports[0].csv;
+  w.actual('experiment', 'not-saved'); w.actual('mass-Ga', ''); w.saveReview();
+  assert.match(w.el('review-status').textContent, /Ga.*非负/); w.specimen(1);
+  assert.equal(w.el('review-specimen').value, '0'); assert.match(w.el('review-status').textContent, /先保存或撤销/);
+  w.el('review').open = false; w.fire('export'); assert.equal(w.downloads.length, 1); assert.equal(w.el('review').open, true);
+  w.pick(0, false); w.fire('export'); assert.equal(w.downloads.length, 2); assert.doesNotMatch(w.exports.at(-1).csv, /实际总质量|original|not-saved/);
+  assert.equal(w.el('review-experiment').value, 'not-saved'); // The unselected draft wasn't silently saved or discarded either.
+  w.fire('review-reset'); w.pick(0, true); w.fire('export'); assert.equal(w.exports.at(-1).csv, saved);
+  assert.equal(w.el('review-mass-Ga').value, '4'); assert.equal(w.el('review-mass-In').value, '0'); assert.equal(w.el('review-result').hidden, false);
+  const n = w.exports.length; w.el('review-tc').value = '2.3'; w.fire('export'); // No input event (e.g. autofill).
+  assert.equal(w.exports.length, n); assert.equal(w.el('review-reset').hidden, false);
+  w.fire('review-reset'); assert.equal(w.el('review-tc').value, '');
+});
+
+test('fixed-element review uses its own row total; prediction-only refresh preserves saved and unsaved measurements', async () => {
+  const w = bench(true); await w.planner.open(); w.fixed('In', '3'); w.field('step', '5'); await w.fire('form', 'submit');
+  w.specimen(-1); w.actual('mass-In', '2.5'); w.actual('mass-Ga', '11.5'); w.actual('experiment', 'fixed-1'); w.saveReview();
+  assert.match(w.el('review-total').textContent, /目标 15 g，实际 14 g（差 -1 g）/);
+  assert.match(w.el('review-comparison').innerHTML, /3 → 2\.5/); // Actual anchor need not equal the fixed nominal grams.
+  w.actual('note', 'pending'); await w.fire('predict'); await w.planner.open();
+  assert.equal(w.el('review-specimen').value, '-1'); assert.equal(w.el('review-note').value, 'pending');
+  assert.equal(w.el('review-tc').value, ''); w.saveReview(); w.pick(0, false); w.pick(1, false); w.fire('export');
+  assert.match(w.exports.at(-1).csv, /"S01","fixed-1"/); assert.match(w.exports.at(-1).csv, /pending/);
+  const {model_key, ...nominal} = w.requests.at(-1); assert.equal(model_key, 'A'); assert.deepEqual(nominal, w.requests.at(-2));
+  w.field('model', 'B', 'change'); w.server.plan = q => { const p = reply(q); p.molar_masses_g_mol.In = 200; return p; };
+  await w.fire('predict'); assert.match(w.el('prediction-status').textContent, /与原单不一致.*保留无预测/);
+  w.fire('export'); assert.equal(w.exports.at(-1).plan.model, null); assert.match(w.exports.at(-1).csv, /fixed-1/);
+  const n = w.requests.length; await w.fire('form', 'submit'); assert.equal(w.requests.length, n); // Cancel replacing a reviewed sheet.
+  assert.equal(w.el('editor-fields').disabled, true); w.fire('unlock'); // Cancel: saved measurements and the fixed input survive.
+  assert.equal(w.el('fixed-mass').value, '3'); w.fire('export'); assert.match(w.exports.at(-1).csv, /fixed-1/);
+  w.server.allowReplace = true; w.fire('unlock'); assertCleared(w); assert.match(w.el('status').textContent, /实称复核已清空/);
+  assert.equal(w.el('review-experiment').value, ''); assert.equal(w.el('review-comparison').innerHTML, '');
+  assert.equal(w.el('editor-fields').disabled, false); w.field('fixed-mass', '4');
+  w.server.plan = reply; await w.fire('form', 'submit'); w.fire('export');
+  assert.match(w.el('review-count').textContent, /0 \/ 3/); assert.doesNotMatch(w.exports.at(-1).csv, /实际总质量|fixed-1|pending/);
+});
+
+test('the native editor lock protects unfinished work; cancel keeps it and reverting the last review unlocks without replacing the sheet', async () => {
+  const w = bench(true); await w.planner.open();
+  const locked = expected => {
+    assert.equal(w.el('editor-fields').disabled, expected); assert.equal(w.el('edit-guard').hidden, !expected);
+  };
+  locked(false); w.field('mass', '12'); assertCleared(w); await w.fire('form', 'submit');
+  w.actual('experiment', 'unfinished'); locked(true); w.saveReview(); locked(true); // Missing grams are still a draft.
+  w.fire('unlock'); assert.equal(w.server.confirmations, 1); locked(true);
+  assert.equal(w.el('mass').value, '12'); assert.equal(w.el('review-experiment').value, 'unfinished');
+  assert.equal(w.el('result').hidden, false); assert.equal(w.el('predict').disabled, false); assert.equal(w.el('export').disabled, false);
+  // Background option changes cannot discard reviews or reassign this form to a new recipe.
+  w.server.options = () => ({...options(), elements: ['In', 'Sn']}); await w.planner.open();
+  assert.match(w.el('status').textContent, /已保留原称量单和实称复核/); assert.equal(w.el('review-experiment').value, 'unfinished');
+  w.fire('review-reset'); locked(false); assert.equal(w.el('result').hidden, false);
+  w.el('review-note').value = 'silent edit'; w.fire('editor-fields', 'focusin'); locked(true);
+  w.actual('note', ''); locked(false);
+  w.actual('mass-Ga', String(Number.MAX_VALUE)); w.actual('mass-In', '0'); w.saveReview(); locked(true);
+  assert.match(w.el('review-total').textContent, /e\+308/); assert.doesNotMatch(w.el('review-total').textContent + w.el('review-comparison').innerHTML, /Infinity|NaN/);
+  w.server.allowReplace = true; w.fire('review-delete'); locked(false);
+  assert.equal(w.el('review-count').textContent, '已记录 0 / 3 份');
 });
 
 test('option retry tolerates an out-of-order refresh without overwriting in-progress inputs or starting a model', async () => {

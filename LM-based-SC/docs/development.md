@@ -44,4 +44,4 @@ python -m lmsc verify
 
 训练和预测输出到 `results/`，结果保存在本地。修改数据过滤、单位策略、特征或划分后，可更新资产清单并重新训练、报告指标。
 
-开发规范见仓库根目录 [CONTRIBUTING.md](../../CONTRIBUTING.md)。
+跨项目验证与数据同步见[维护清单](../../docs/MAINTENANCE.md)。

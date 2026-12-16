@@ -50,18 +50,24 @@ def test_workspace_renders_without_models(client):
             "sample-board", "sample-export", "sample-to-batch"} <= set(parser.ids)
     assert {"nav-recipes", "section-recipes", "recipe-mass-mode", "recipe-fixed-element", "recipe-fixed-mass",
             "dashboard-tools", "quick-heading"} <= set(parser.ids)
+    assert {"nav-transition", "section-transition", "rt-input", "rt-analyze", "rt-demo", "rt-export",
+            "rt-ref-min", "rt-ref-max", "recipe-review"} <= set(parser.ids)
     assert [src.split("?")[0] for src in parser.scripts] == [
         "/static/sample-report.js", "/static/sample-atlas.js", "/static/recipe-sheet.js",
-        "/static/recipe-reference.js", "/static/recipe-planner.js", "/static/app.js"]
+        "/static/recipe-reference.js", "/static/weigh-review.js", "/static/recipe-planner.js", "/static/transition-math.js",
+        "/static/transition-view.js", "/static/app.js"]
     for src in parser.scripts:
         assert client.get(src).status_code == 200
 
 
-def test_health_probe_does_not_load_a_model(monkeypatch):
+@pytest.mark.parametrize('path', ['/', '/static/examples/rt-synthetic.csv', '/api/health'])
+def test_experimental_workspace_and_health_do_not_load_a_model(monkeypatch, path):
     monkeypatch.setattr(ModelService, "active", lambda: None)
     monkeypatch.setattr(ModelService, "ensure_loaded", lambda *args: pytest.fail("unexpected model load"))
-    response = create_app().test_client().get('/api/health')
-    assert response.status_code == 200 and response.json['model_loaded'] is False
+    response = create_app().test_client().get(path)
+    assert response.status_code == 200
+    if path == '/api/health':
+        assert response.json['model_loaded'] is False
 
 
 def test_cold_start_does_not_initialize_plot_renderer(tmp_path):
@@ -302,7 +308,8 @@ def test_builtin_dataset_details_are_read_only_and_paginated(client):
 
 @pytest.mark.parametrize("path", ["/static/app.js", "/static/style.css", "/static/sample-atlas.css",
                                   "/static/atlas-grid.svg", "/static/recipe-planner.css", "/static/workspace.css",
-                                  "/static/alloy-surface.svg", "/static/workspace-icons.svg", "/workflow"])
+                                  "/static/alloy-surface.svg", "/static/workspace-icons.svg", "/static/transition.css",
+                                  "/static/examples/rt-synthetic.csv", "/static/examples/ga-in-weigh-demo.csv", "/workflow"])
 def test_workspace_assets_and_legacy_route(client, path):
     assert client.get(path).status_code == 200
 

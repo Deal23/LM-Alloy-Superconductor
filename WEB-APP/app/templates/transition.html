@@ -1,0 +1,79 @@
+<section class="section" id="section-transition" aria-labelledby="rt-heading">
+  <header class="atlas-cover atlas-masthead">
+    <h2 id="rt-heading">电阻转变分析</h2>
+    <p>从一条扫温曲线读取电阻达到正常态参考值 10%、50%、90% 时的温度。</p>
+  </header>
+
+  <div class="rt-layout">
+    <form class="panel rt-editor" id="rt-form" aria-labelledby="rt-editor-heading" autocomplete="off" novalidate>
+      <div class="rt-panel-head">
+        <h3 class="panel-title" id="rt-editor-heading">输入扫温数据</h3>
+        <span class="rt-tag">仅在本机处理</span>
+      </div>
+      <div class="form-group">
+        <label for="rt-input">温度 T（K）与电阻 R（Ω）</label>
+        <textarea id="rt-input" rows="5" placeholder="T_K,R_ohm" spellcheck="false" autocapitalize="off" aria-describedby="rt-format rt-limit" aria-errormessage="rt-status" required></textarea>
+        <p class="rt-hint" id="rt-format">以逗号或制表符分隔两列，可带表头 <code>T_K,R_ohm</code>。每次输入一条升温或降温曲线（至少 3 点）；有温度滞后时，请分开分析两条分支。</p>
+      </div>
+      <div class="form-group rt-file-field">
+        <label for="rt-file">或选择本地 CSV / TSV</label>
+        <input id="rt-file" type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values,text/plain" aria-describedby="rt-limit" aria-errormessage="rt-status">
+        <p class="rt-hint" id="rt-limit">UTF-8 编码，最多 1 MiB、10,000 个数据点。输入数据不会上传或自动保存。<a href="{{ url_for('static', filename='examples/rt-synthetic.csv') }}" download>下载合成演示 CSV</a></p>
+      </div>
+      <fieldset class="rt-reference" aria-describedby="rt-ref-help">
+        <legend>正常态参考温区</legend>
+        <p class="rt-hint" id="rt-ref-help">选择高温侧已进入正常态的一段，至少包含 2 个点。固定参考电阻 Rn 取区间内各点电阻的算术平均值，含两端点。</p>
+        <div class="rt-bounds">
+          <div class="form-group"><label for="rt-ref-min">下限（K）</label><input id="rt-ref-min" type="number" inputmode="decimal" min="0" step="any" aria-errormessage="rt-status" required></div>
+          <div class="form-group"><label for="rt-ref-max">上限（K）</label><input id="rt-ref-max" type="number" inputmode="decimal" min="0" step="any" aria-errormessage="rt-status" required></div>
+        </div>
+      </fieldset>
+      <div class="rt-actions">
+        <button class="btn btn-primary" id="rt-analyze" type="submit">分析</button>
+        <button class="btn btn-secondary" id="rt-demo" type="button">合成演示（非实测）</button>
+      </div>
+      <p id="rt-status" class="rt-status" role="status" aria-live="polite" aria-atomic="true"></p>
+      <details class="context-help">
+        <summary>插值方法与适用范围</summary>
+        <p>只在参考温区下限及以下，用相邻数据点作线性插值，不向数据以外外推。Tc10、Tc50、Tc90 分别是电阻随温度升高穿过 10%、50%、90% Rn 的温度。</p>
+        <p>缺少交点、重复穿越或阈值平台不能给出唯一判据。三个温度均可确定且依次升高时，才报告宽度 ΔT = Tc90 − Tc10。未确定不等于 0 K。</p>
+        <p>表格显示适度舍入的数值，CSV 保留计算值。电阻百分比判据不能证明超导转变或零电阻。</p>
+      </details>
+    </form>
+
+    <section class="panel rt-reader" aria-labelledby="rt-result-heading">
+      <div class="rt-panel-head">
+        <h3 class="panel-title" id="rt-result-heading" tabindex="-1">曲线与判据</h3>
+        <button class="btn btn-secondary btn-sm" id="rt-export" type="button" disabled>导出摘要 CSV</button>
+      </div>
+      <div id="rt-empty" class="rt-empty">
+        <strong>尚无分析结果</strong>
+        <p>输入数据和参考温区后点击「分析」，或用合成演示查看判据的读法。</p>
+      </div>
+      <div id="rt-result" hidden>
+        <p id="rt-source" class="rt-source"></p>
+        <dl class="rt-readings">
+          <div><dt>参考电阻 Rn</dt><dd id="rt-normal"></dd></div>
+          <div><dt>10–90% 宽度 ΔT</dt><dd id="rt-width"></dd></div>
+        </dl>
+        <p id="rt-window" class="rt-hint"></p>
+        <figure class="rt-figure">
+          <div id="rt-plot"></div>
+          <figcaption class="rt-legend">
+            <span><i class="rt-key-curve" aria-hidden="true"></i>输入曲线</span>
+            <span><i class="rt-key-window" aria-hidden="true"></i>参考温区</span>
+            <span><i class="rt-key-normal" aria-hidden="true"></i>固定 Rn</span>
+          </figcaption>
+        </figure>
+        <table class="rt-table">
+          <caption>判据交点 <small>符号与图中标记对应</small></caption>
+          <thead><tr><th scope="col">判据</th><th scope="col">阈值电阻（Ω）</th><th scope="col">判据温度（K）</th></tr></thead>
+          <tbody id="rt-thresholds"></tbody>
+        </table>
+        <div id="rt-advisory" class="rt-advisory" hidden><h4>判读提示</h4><ul id="rt-notes"></ul></div>
+        <p class="rt-hint rt-caution">电阻百分比判据不能单独证明超导或零电阻。若要登记实测结果，请在称量记录的备注中注明所用判据。</p>
+        <button type="button" class="text-button" data-open-tab="recipes">查看配方与称量记录 →</button>
+      </div>
+    </section>
+  </div>
+</section>

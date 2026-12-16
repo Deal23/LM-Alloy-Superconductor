@@ -175,4 +175,6 @@ def plan_recipe():
             return jsonify(error=str(exc)), 400
         except Exception:
             return jsonify(error="无法加载模型或完成预测，请检查模型文件及版本兼容性，或取消选择模型后仅计算称量。"), 503
-    return jsonify(plan)
+    # A zero-target element may still be present on the balance. Include its mass
+    # too, so the browser can review actual compositions without sending measurements.
+    return jsonify(**plan, molar_masses_g_mol={e: MOLAR_MASS[e] for e in plan["elements"]})

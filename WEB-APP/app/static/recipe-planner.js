@@ -157,6 +157,7 @@ const RecipePlanner = (() => {
     }
     // Prediction may add Tc, but must never replace the weights or renumber the selected specimens.
     if (original && (plan.skipped_mass !== original.skipped_mass || plan.rows.length !== original.rows.length ||
+        plan.elements.some(e => plan.molar_masses_g_mol?.[e] !== original.molar_masses_g_mol?.[e]) ||
         !plan.rows.every((r, i) => {
           const old = original.rows[i];
           return r.offset === old.offset && r.sample_mass_g === old.sample_mass_g && r.components.every((c, j) =>
@@ -170,13 +171,15 @@ const RecipePlanner = (() => {
     const masses = new Map(plan.elements.map(s => [s, 0]));
     for (const row of rows) for (const c of row.components) masses.set(c.element, masses.get(c.element) + c.mass_g);
     const total = rows.reduce((sum, r) => sum + r.sample_mass_g, 0);
-    el('selection').textContent = `已选 ${rows.length} / ${plan.rows.length} 份 · 共 ${fmt(total)} g`;
+    const reviewed = sheet.reviews.size ? ` · 含 ${rows.filter(r => sheet.reviews.has(r.offset)).length} 份实称记录` : '';
+    el('selection').textContent = `已选 ${rows.length} / ${plan.rows.length} 份 · 共 ${fmt(total)} g${reviewed}`;
     el('totals').textContent = rows.length ? [...masses].map(([s, g]) => `${s} ${fmt(g)} g`).join(' · ') : '请勾选需要配制的份数。';
     el('select-all').checked = rows.length === plan.rows.length;
     el('select-all').indeterminate = rows.length > 0 && rows.length < plan.rows.length;
     controls();
   }
   function renderSheet() {
+    WeighReview.setSheet(sheet);
     const plan = sheet && (sheet.prediction || sheet.base);
     if (referencedPlan !== plan && typeof RecipeReference !== 'undefined') {
       referencedPlan = plan;
@@ -203,7 +206,7 @@ const RecipePlanner = (() => {
     el('skipped').textContent = plan.skipped ? `已跳过 ${plan.skipped} 份梯度：${reasons.join('；')}。` : '';
     const baseTc = plan.rows.find(r => r.offset === 0).predicted_tc_k;
     const groups = plan.rows.map((r, i) => {
-      const code = `S${String(i + 1).padStart(2, '0')}`, span = r.components.length;
+      const code = RecipeSheet.sampleCode(i), span = r.components.length;
       const delta = r.offset === 0 ? '基准' : `${escapeHtml(sweep.vary)} ${signed(r.delta_pct)} 点`;
       const tc = r.predicted_tc_k;
       const total = fixed ? `<small>总质量：${fmt(r.sample_mass_g)} g</small>` : '';
@@ -216,8 +219,9 @@ const RecipePlanner = (() => {
     selection();
   }
   function changed(message = '配方已更改，请重新生成称量单。') {
+    const hadReviews = WeighReview.hasWork();
     ++jobId; busy = ''; sheet = null; edited = true; autoWeigh = false;
-    note('status', message);
+    note('status', message + (hadReviews ? ' 上一单的实称复核已清空。' : ''));
     note('prediction-status', '');
     renderSheet();
   }
@@ -231,6 +235,7 @@ const RecipePlanner = (() => {
   async function run(kind, nextBasis, focusResult = false) {
     const predict = kind === 'predict', convert = kind === 'convert';
     if (!options || (predict && (!sheet || optionsState !== 'ready' || !el('model').value))) return;
+    if (!predict && !mayDiscardReviews()) return;
     const id = ++jobId, status = predict ? 'prediction-status' : 'status';
     busy = kind; autoWeigh = false;
     if (predict) sheet.prediction = null;
@@ -255,7 +260,7 @@ const RecipePlanner = (() => {
         sheet.prediction = data;
         note(status, '预测已完成。');
       } else {
-        sheet = { request, source, base: data, prediction: null, selected: new Set(data.rows.map(r => r.offset)) };
+        sheet = { request, source, base: data, prediction: null, selected: new Set(data.rows.map(r => r.offset)), reviews: new Map() };
         note(status, '称量单已生成。');
         if (focusResult && $('section-recipes').classList.contains('active')) el('sheet-heading').focus();
       }
@@ -281,7 +286,8 @@ const RecipePlanner = (() => {
     renderComponents(parts[1].element, parts[0].element);
     controls();
   }
-  const mayReplace = () => !edited || confirm('当前配方草稿已经编辑。确定用新起点替换草稿和称量单吗？');
+  const mayDiscardReviews = () => !WeighReview.hasWork() || confirm('此操作会清空当前称量单、所有实称记录及未保存的输入。需要保留时请取消并导出 CSV。确定继续？');
+  const mayReplace = () => WeighReview.hasWork() ? mayDiscardReviews() : !edited || confirm('当前配方草稿已经编辑。确定用新起点替换草稿和称量单吗？');
   function preset(paper) {
     if (!mayReplace()) return;
     const parts = paper ? [['Ga', 67], ['In', 20.5], ['Sn', 12.5]] : [['Ga', 75], ['In', 25]];
@@ -329,7 +335,10 @@ const RecipePlanner = (() => {
       el('no-model').hidden = Boolean(model);
       if (elementsChanged) {
         renderComponents();
-        if (components.some(c => c.element && !next.elements.includes(c.element))) changed('有元素不在当前称量选项中，请重新选择。');
+        if (components.some(c => c.element && !next.elements.includes(c.element))) {
+          if (WeighReview.hasWork()) note('status', '有元素不在新的称量选项中；已保留原称量单和实称复核，请先导出再修改。');
+          else changed('有元素不在当前称量选项中，请重新选择。');
+        }
       }
       if (old && (old.key !== model?.key || old.name !== model?.name)) discardPrediction('模型选项已更改；称量不依赖模型。');
       note('options-status', next.model_warning || '', Boolean(next.model_warning));
@@ -348,6 +357,12 @@ const RecipePlanner = (() => {
   function init() {
     if (initialized) return;
     initialized = true;
+    WeighReview.init(selection);
+    el('unlock').addEventListener('click', () => {
+      if (!el('editor-fields').disabled || !mayDiscardReviews()) return;
+      changed('已解锁基准配方，请修改后重新生成称量单。');
+      el('basis').focus();
+    });
     preset(false); // No network in init; even with models installed open() only requests weights.
     el('form').addEventListener('submit', e => { e.preventDefault(); if (!busy) return run('weigh', null, true); });
     el('jump').addEventListener('click', () => el('sheet-heading').focus());
@@ -409,11 +424,11 @@ const RecipePlanner = (() => {
       selection();
     });
     el('export').addEventListener('click', () => {
-      if (!sheet || el('export').disabled) return;
+      if (!sheet || el('export').disabled || !WeighReview.readyToExport(sheet.selected)) return;
       const plan = sheet.prediction || sheet.base;
       const offsets = plan.rows.filter(r => sheet.selected.has(r.offset)).map(r => r.offset);
       try {
-        const csv = RecipeSheet.toCsv(plan, offsets, sheet.source);
+        const csv = RecipeSheet.toCsv(plan, offsets, sheet.source, sheet.reviews);
         downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), 'LMSC_recipe_sheet.csv');
       } catch (error) { toast(`无法导出称量单：${error.message}`, 'error'); }
     });

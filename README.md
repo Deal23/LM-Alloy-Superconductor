@@ -1,25 +1,32 @@
-# 液态金属基合金超导 · LM-Alloy-Superconductor
+<h1 align="center">液态金属基合金超导</h1>
 
-从合金组成研究超导临界温度（Tc）：查材料记录、比较候选配方、设计实验样品。
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/assets/research-workbench-small.svg">
+  <img src="docs/assets/research-workbench.svg" width="100%" alt="LM-Alloy-Superconductor：从配方到转变曲线。R–T 曲线为合成演示，并非材料实测。">
+</picture>
+
+<p align="center">
+  <a href="#项目组成">项目组成</a> · <a href="#快速启动-web-工作台">快速启动</a> · <a href="#工作台输出示例">输出示例</a> · <a href="#引用">引用</a>
+</p>
 
 ## 项目组成
 
 ### [`WEB-APP`](WEB-APP/) · 本地研究工作台
 
-- **查记录**：按元素、最低 Tc 筛选材料，比较已有样本。
-- **做配样**：设计梯度对照；按总质量或单个元素质量导出[称量单](WEB-APP/docs/ga-in-sn-weighing.csv)。
-- **预测 Tc**：用本地模型比较候选配方。查记录和配样无需模型。
+- **查材料**：按元素和最低临界温度（Tc）筛选样本，导出记录对照图。
+- **做配样**：按总质量或单个元素质量设计梯度。称量后回填实际克数，[核对配比](WEB-APP/README.md#实称复核)。
+- **读曲线**：导入[电阻–温度（R–T）数据](WEB-APP/README.md#电阻转变分析)，按正常态电阻的 10%、50%、90% 判据读出转变温度。
+- **比预测**：用本地模型批量预测 Tc、筛选候选组成。前三项无需模型。
 
 ### [`LM-based-SC`](LM-based-SC/) · 在研建模工具
 
-- **已有内容**：[数据筛选](LM-based-SC/data/README.md)、模型评估、组成搜索。
-- **研究状态**：正在进行，尚未发表。
-- **公开进度**：代码按阶段更新，可能滞后于研究。当前实现不代表最终思路或结论。
+- **工具**：[数据筛选](LM-based-SC/data/README.md)、模型评估、候选组成搜索。
+- **研究状态**：尚未发表。代码按阶段公开，可能滞后于研究进展，不代表最终思路或结论。
 
-### [`JMaterSci_2025_60`](JMaterSci_2025_60/) · 2025 年已发表研究
+### [`JMaterSci_2025_60`](JMaterSci_2025_60/) · 已发表研究（2025）
 
-- **研究内容**：树模型预测、合金筛选、Ga–In–Sn 组成分析。
-- **配套资料**：[MDR 数据来源](JMaterSci_2025_60/docs/provenance/data.md)、[脚本与论文图表索引](JMaterSci_2025_60/docs/workflow.md)。
+- **论文内容**：树模型预测合金 Tc、候选合金筛选、Ga–In–Sn 组成分析。
+- **复现资料**：[MDR 数据来源](JMaterSci_2025_60/docs/provenance/data.md) · [脚本与论文图表](JMaterSci_2025_60/docs/workflow.md)
 
 ## 快速启动 Web 工作台
 
@@ -31,19 +38,34 @@
 bash WEB-APP/scripts/install.sh --start
 ```
 
-**Windows（PowerShell）**
+**Windows PowerShell**
 
 ```powershell
 .\WEB-APP\scripts\install.bat --start
 ```
 
-首次安装完成后会打开网页。以后在任意目录输入 **`lmsc`** 即可（Windows 新开终端）。快捷命令未注册或不在 PATH 时，见[启动说明](WEB-APP/README.md#快速开始)。
+**以后启动：** 注册成功后，在任意目录输入 `lmsc`。Windows 请新开终端。[找不到命令？](WEB-APP/README.md#lmsc-不可用时)
+
+## 工作台输出示例
+
+| 想看什么 | 打开示例 | 如何解读 |
+| :--- | :--- | :--- |
+| 材料对照 | [两条含 Ga、In 的记录（SVG）](WEB-APP/docs/ga-in-comparison.svg) | 图中是数据集记录的 Tc，并非模型预测。 |
+| 梯度配样 | [Ga–In–Sn 称量单（CSV）](WEB-APP/docs/ga-in-sn-weighing.csv) | 每行一份样品，按组别逐份称量。 |
+| 称量复核 | [Ga–In 实称录入演示（CSV）](WEB-APP/app/static/examples/ga-in-weigh-demo.csv) | 演示中 In 从计划 25 wt.% 变为 25.5 wt.%；实测 Tc 留空。 |
+| 电阻转变 | [七个点的合成曲线（CSV）](WEB-APP/app/static/examples/rt-synthetic.csv) | 正常态区间选 6–8 K，50% 判据读数为 4.75 K。 |
+
+<details>
+<summary>查看工作台截图：参考温区、曲线交点与读数表</summary>
+
+<img src="docs/assets/rt-workbench-preview.png" width="560" alt="电阻转变分析的合成演示：图中标出三个判据交点，表格列出 3.50、4.75、5.75 K。">
+
+</details>
 
 ## 引用
 
-Chen Hua, Jing Liu. *Tree model machine learning to identify liquid metal-based alloy superconductor*. **Journal of Materials Science** 60, 11857–11877 (2025). [DOI: 10.1007/s10853-025-11121-z](https://doi.org/10.1007/s10853-025-11121-z)
+> Chen Hua, Jing Liu. [Tree model machine learning to identify liquid metal-based alloy superconductor](https://doi.org/10.1007/s10853-025-11121-z). *Journal of Materials Science* **60**, 11857–11877 (2025).
 
-- **论文方法与结果**：使用上述引文，或下载 [CITATION.cff](CITATION.cff)。
-- **软件与阶段性代码**：注明所用版本或 Git 提交号。
+论文引用信息见 [CITATION.cff](CITATION.cff)。使用软件或阶段性代码时，可另注明版本或 Git 提交号。
 
-[开发规范](CONTRIBUTING.md) · [MIT 代码许可](LICENSE)；第三方数据及论文材料遵循各自许可。
+[MIT 代码许可](LICENSE) · 第三方数据及论文材料遵循各自许可。

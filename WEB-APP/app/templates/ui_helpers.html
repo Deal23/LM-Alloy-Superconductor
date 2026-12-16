@@ -7,5 +7,5 @@
 {%- endmacro %}
 
 {% macro icon(name) -%}
-<svg class="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true" focusable="false"><use href="{{ url_for('static', filename='workspace-icons.svg') }}#{{ name }}"/></svg>
+<svg class="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true" focusable="false"><use href="{{ url_for('static', filename='workspace-icons.svg') }}?v=2#{{ name }}"/></svg>
 {%- endmacro %}

@@ -71,7 +71,7 @@ async function checkUpdate() {
 }
 
 async function applyUpdate() {
-  if (!availableUpdate || !confirm(`确定更新到 v${availableUpdate}？程序文件将被覆盖或删除；请先另行保存需要保留的本地代码修改。`)) return;
+  if (!availableUpdate || !confirm(`确定更新到 v${availableUpdate}？请先导出页面上的称量记录和曲线分析结果，并备份本地代码修改。更新会覆盖或删除程序文件。`)) return;
   const button = $('btn-apply-update');
   setLoading(button, true, '更新中');
   try {
@@ -1557,6 +1557,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   SampleAtlas.init();
   if (typeof RecipeReference !== 'undefined') RecipeReference.init();
   if (typeof RecipePlanner !== 'undefined') RecipePlanner.init();
+  if (typeof TransitionView !== 'undefined') TransitionView.init();
   switchTab(window.location.hash.slice(1) || 'dashboard');
   loadDatasets();
   loadResourceInfo();

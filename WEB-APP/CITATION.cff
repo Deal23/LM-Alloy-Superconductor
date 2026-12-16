@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "The article below is the published research associated with this workbench."
 title: "LMSC — Liquid Metal Alloy Superconductor Workbench"
-version: 0.4.1
+version: 0.5.0
 authors:
   - family-names: Hua
     given-names: Chen

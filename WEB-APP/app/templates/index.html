@@ -5,21 +5,22 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#f6f7f3">
-  <meta name="description" content="液态金属基合金超导研究：查询组成数据、预测临界温度并筛选候选配方。">
+  <meta name="description" content="查询合金记录、设计与复核实验配比、分析电阻转变，并用本地模型比较候选配方。">
   <title>LMSC · 液态金属基合金超导</title>
   <script>try { document.documentElement.dataset.theme = localStorage.getItem('lmsc-theme') || 'light'; } catch (_) { /* storage is optional */ }</script>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=15">
   <link rel="stylesheet" href="{{ url_for('static', filename='sample-atlas.css') }}?v=3">
-  <link rel="stylesheet" href="{{ url_for('static', filename='recipe-planner.css') }}?v=2">
+  <link rel="stylesheet" href="{{ url_for('static', filename='recipe-planner.css') }}?v=3">
   <link rel="stylesheet" href="{{ url_for('static', filename='workspace.css') }}?v=1">
+  <link rel="stylesheet" href="{{ url_for('static', filename='transition.css') }}?v=1">
 </head>
 <body>
   <div class="app">
     <aside class="sidebar" id="sidebar">
       <div class="brand"><div class="brand-mark">{{ icon('mark') }}</div><h1>LMSC</h1></div>
       <nav class="nav" aria-label="工作台导航">
-        {% for group, pages in [('工作台', [('dashboard','概览'), ('recipes','配方设计'), ('explore','材料样本馆'), ('predict','单点预测'), ('batch','批量预测')]),
-                                ('研究工具', [('train','训练模型'), ('models','本地模型'), ('workflow','高通量筛选'), ('data','数据集'), ('phase','成分相图')])] %}
+        {% for group, pages in [('实验工作台', [('dashboard','概览'), ('explore','材料样本馆'), ('recipes','配方设计'), ('transition','电阻转变分析')]),
+                                ('建模与数据', [('predict','单点预测'), ('batch','批量预测'), ('train','训练模型'), ('models','本地模型'), ('workflow','高通量筛选'), ('data','数据集'), ('phase','成分相图')])] %}
           <div class="nav-label">{{ group }}</div>
           {% for key, title in pages %}
             <button type="button" class="nav-item{% if key == 'dashboard' %} active{% endif %}" data-tab="{{ key }}" id="nav-{{ key }}" data-title="{{ title }}"{% if key == 'dashboard' %} aria-current="page"{% endif %}>{{ icon(key) }} {{ title }}</button>
@@ -55,6 +56,7 @@
 
         {% include 'sample_atlas.html' %}
         {% include 'recipe_planner.html' %}
+        {% include 'transition.html' %}
 
         <!-- Single Predict -->
         <section class="section" id="section-predict">
@@ -454,9 +456,12 @@ MgB2,39</pre>{% endcall %}</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="{{ url_for('static', filename='sample-report.js') }}?v=1"></script>
   <script src="{{ url_for('static', filename='sample-atlas.js') }}?v=3"></script>
-  <script src="{{ url_for('static', filename='recipe-sheet.js') }}?v=2"></script>
+  <script src="{{ url_for('static', filename='recipe-sheet.js') }}?v=3"></script>
   <script src="{{ url_for('static', filename='recipe-reference.js') }}?v=1"></script>
-  <script src="{{ url_for('static', filename='recipe-planner.js') }}?v=2"></script>
-  <script src="{{ url_for('static', filename='app.js') }}?v=27"></script>
+  <script src="{{ url_for('static', filename='weigh-review.js') }}?v=1"></script>
+  <script src="{{ url_for('static', filename='recipe-planner.js') }}?v=3"></script>
+  <script src="{{ url_for('static', filename='transition-math.js') }}?v=1"></script>
+  <script src="{{ url_for('static', filename='transition-view.js') }}?v=1"></script>
+  <script src="{{ url_for('static', filename='app.js') }}?v=28"></script>
 </body>
 </html>
