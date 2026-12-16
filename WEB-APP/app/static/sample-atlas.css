@@ -73,7 +73,12 @@
 .ink-4 { --ink: #438fa4; } .ink-5 { --ink: #bf7888; } .ink-6 { --ink: #639d99; } .ink-7 { --ink: #8d864c; }
 .atlas-legend { list-style: none; display: flex; flex-wrap: wrap; column-gap: 9px; row-gap: 2px; font-size: .72rem; color: var(--muted); margin-bottom: 12px; }
 .atlas-legend i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
-.atlas-pick { margin-top: auto; padding: 7px 10px; }
+.atlas-card-actions { margin-top: auto; display: flex; align-items: stretch; gap: 8px; flex-wrap: wrap; }
+.atlas-pick { flex: 1; padding: 7px 10px; }
+.workspace-entry-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 16px; }
+.atlas-entry .workspace-entry-actions button { margin-top: 0; }
+.atlas-entry .entry-secondary { color: #d7f4e9; background: transparent; text-decoration: underline; text-underline-offset: 4px; }
+.atlas-entry .entry-secondary:hover { background: transparent; color: white; }
 .atlas-empty { grid-column: 1 / -1; text-align: center; padding: 24px; }
 .atlas-empty p, .atlas-board-empty, .atlas-board-note, .atlas-source p { font-size: .8rem; color: var(--muted); line-height: 1.7; }
 .atlas-empty p { margin: 6px 0; }

@@ -1,12 +1,12 @@
 import os
 
-from flask import Flask, redirect, render_template, url_for
+from flask import Flask, redirect, render_template, request, url_for
 
 from app.config import config
 from app.logging_config import setup_logging
 from app.services.models import ModelService
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 
 def create_app() -> Flask:
@@ -23,9 +23,11 @@ def create_app() -> Flask:
     # Register blueprints
     from app.api.core import core_bp
     from app.api.data_center import data_center_bp
+    from app.api.recipes import recipes_bp
 
     app.register_blueprint(core_bp)
     app.register_blueprint(data_center_bp)
+    app.register_blueprint(recipes_bp)
 
     # Visualization is optional (requires matplotlib family)
     try:
@@ -54,6 +56,8 @@ def create_app() -> Flask:
     @app.before_request
     def preload_default_model():
         nonlocal _preloaded
+        if request.blueprint in (recipes_bp.name, data_center_bp.name):
+            return  # Reference lookups need no model; plans resolve one only on request.
         if not _preloaded and ModelService.active() is None:
             ModelService.ensure_loaded("ET", config.PROJECT_ROOT)
             _preloaded = True

@@ -36,7 +36,7 @@ const SampleAtlas = (() => {
       <div class="atlas-reading"><span>记录 Tc</span><strong>${escapeHtml(sample.tc_k)}<small> K</small></strong></div>
       <div class="atlas-stack" aria-hidden="true">${bars}</div>
       <ul class="atlas-legend" aria-label="原子组成百分比">${legend}</ul>
-      <button type="button" class="atlas-pick" data-pick-row="${row}"></button>
+      <div class="atlas-card-actions"><button type="button" class="atlas-pick" data-pick-row="${row}"></button>${typeof RecipePlanner !== 'undefined' && parts.length >= 2 && parts.length <= 6 ? `<button type="button" class="text-button" data-recipe-row="${row}" aria-label="以第 ${row} 行的原子组成为基准配样">以此配样 →</button>` : ''}</div>
     </article>`;
   }
 
@@ -167,6 +167,12 @@ const SampleAtlas = (() => {
     $('sample-cards').addEventListener('click', e => {
       if (e.target.closest('[data-sample-reset]')) return preset('');
       if (e.target.closest('[data-sample-retry]')) return load(filters, page);
+      const recipe = e.target.closest('[data-recipe-row]');
+      if (recipe) {
+        const sample = result?.samples.find(s => s.row === Number(recipe.dataset.recipeRow));
+        if (sample) RecipePlanner.fromSample(sample);
+        return;
+      }
       const button = e.target.closest('[data-pick-row]');
       if (!button) return;
       const sample = result?.samples.find(s => s.row === Number(button.dataset.pickRow));

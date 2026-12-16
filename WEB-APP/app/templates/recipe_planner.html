@@ -1,0 +1,84 @@
+<section class="section" id="section-recipes" aria-labelledby="recipe-heading">
+  <header class="atlas-cover atlas-masthead">
+    <span class="atlas-overline" lang="en">LMSC &nbsp;/&nbsp; RECIPE PLANNER</span>
+    <h2 id="recipe-heading">配方设计</h2>
+    <p>比较小幅调配后每种元素需要称多少克，再决定做哪几组。称量不需要模型。</p>
+    <button type="button" class="atlas-chip recipe-jump" id="recipe-jump" hidden>查看称量单 ↓</button>
+  </header>
+
+  <div class="recipe-options-note">
+    <span id="recipe-options-status" role="status"></span>
+    <button type="button" id="recipe-retry-options" class="text-button" hidden>重新读取选项 →</button>
+  </div>
+  <div class="recipe-workspace">
+    <form id="recipe-form" class="panel recipe-editor" aria-labelledby="recipe-editor-heading" novalidate>
+      <h3 id="recipe-editor-heading" class="panel-title">基准配方 <span class="panel-caption">2–6 种元素</span></h3>
+      <div class="recipe-presets" role="group" aria-label="选择配方起点">
+        <span>快捷开始</span>
+        <button type="button" id="recipe-example-ga-in" class="atlas-chip">Ga–In 算例</button>
+        <button type="button" id="recipe-example-ga-in-sn" class="atlas-chip">Ga–In–Sn 研究配比</button>
+      </div>
+      <p id="recipe-source" class="recipe-source" tabindex="-1"></p>
+
+      <div class="recipe-fields">
+        <div class="form-group">
+          <label for="recipe-basis">输入基准</label>
+          <select id="recipe-basis" aria-describedby="recipe-basis-hint">
+            <option value="wt">质量百分比（wt%）</option>
+            <option value="at">原子百分比（at%）</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="recipe-mass">每份总质量（g）</label>
+          <input id="recipe-mass" type="number" inputmode="decimal" step="any" min="0.000001" max="1000000" value="10" required>
+        </div>
+      </div>
+      <p id="recipe-basis-hint" class="research-note">切换基准会换算基准组成，并关闭旧梯度。</p>
+      <div class="recipe-component-head" aria-hidden="true"><span>元素</span><span id="recipe-unit">含量（wt%）</span></div>
+      <div id="recipe-components"></div>
+      <div class="recipe-line">
+        <button type="button" id="recipe-add" class="text-button">＋ 添加组分</button>
+        <output id="recipe-total" aria-live="polite"></output>
+      </div>
+
+      <div class="recipe-sweep-block">
+        <label class="recipe-toggle" for="recipe-sweep"><input id="recipe-sweep" type="checkbox" aria-controls="recipe-sweep-fields" checked> 在基准两侧生成梯度</label>
+        <fieldset id="recipe-sweep-fields" class="recipe-fields">
+          <legend class="recipe-sr-only">梯度设置</legend>
+          <div class="form-group"><label for="recipe-vary">变化元素</label><select id="recipe-vary"></select></div>
+          <div class="form-group"><label for="recipe-balance">反向补偿元素</label><select id="recipe-balance"></select></div>
+          <div class="form-group"><label for="recipe-step">步长（百分点）</label><input id="recipe-step" type="number" inputmode="decimal" min="0.000001" max="100" step="any" value="2" required></div>
+          <div class="form-group"><label for="recipe-each-side">每侧份数（1–5）</label><input id="recipe-each-side" type="number" inputmode="numeric" min="1" max="5" step="1" value="1" required></div>
+        </fieldset>
+      </div>
+      <button type="submit" class="btn btn-primary" id="recipe-generate" disabled>生成称量单</button>
+      <p id="recipe-status" class="research-note" role="status"></p>
+    </form>
+
+    <section class="panel recipe-sheet" aria-labelledby="recipe-sheet-heading">
+      <h3 id="recipe-sheet-heading" class="panel-title" tabindex="-1">称量单 <span class="panel-caption" id="recipe-count"></span></h3>
+      <p id="recipe-empty" class="recipe-placeholder">先生成称量单，再勾选要配制的份数或预测 Tc。</p>
+      <div id="recipe-result" hidden>
+        <p id="recipe-summary"></p>
+        <p id="recipe-skipped" role="status" hidden></p>
+        <div class="recipe-table-scroll" tabindex="0" role="region" aria-label="分份称量明细，可横向滚动">
+          <table id="recipe-table"></table>
+        </div>
+        <div class="recipe-line recipe-export-line">
+          <div><strong id="recipe-selection" role="status"></strong><p id="recipe-totals"></p></div>
+          <button type="button" id="recipe-export" class="btn btn-secondary btn-sm" disabled>导出所选称量 CSV ↓</button>
+        </div>
+        <p class="research-note">克数为未计纯度和损耗的名义质量；表中数值已舍入，CSV 保留更多位数。换算使用 periodictable 2.1.0 冻结表；无标准原子量的元素采用代表质量数。</p>
+      </div>
+      <div class="recipe-model-block">
+        <div class="recipe-model-actions">
+          <div class="form-group"><label for="recipe-model">预测模型（可选）</label><select id="recipe-model" disabled><option value="">等待读取</option></select></div>
+          <button type="button" id="recipe-predict" class="btn btn-secondary" disabled>预测各份 Tc</button>
+        </div>
+        <p class="research-note" id="recipe-no-model" hidden>暂无可用于配方预测的本地模型，仍可称量和导出。 <button type="button" class="text-button" id="recipe-train" data-open-tab="train">前往训练 →</button></p>
+        <p class="research-note" id="recipe-prediction-status" role="status"></p>
+      </div>
+    </section>
+  </div>
+  {% include 'recipe_reference.html' %}
+</section>

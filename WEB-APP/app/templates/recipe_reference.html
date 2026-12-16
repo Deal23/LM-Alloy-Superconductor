@@ -1,0 +1,19 @@
+<details id="recipe-reference" class="panel compact-details">
+  <summary>同体系数据参照（可选）</summary>
+  <p class="research-note" id="recipe-reference-hint">只比较 <code>data/superconductors.csv</code> 中非零元素集合完全相同的内置记录。两边的原子百分比均按总和 100 归一；距离是各元素百分比之差的绝对值之和的一半。0 表示原子组成相同，距离不是可靠度。记录的 <code>Tc_K</code> 不是候选的实测温度。</p>
+  <div class="form-grid recipe-model-actions">
+    <div class="form-group">
+      <label for="recipe-reference-candidate">称量单中的候选</label>
+      <select id="recipe-reference-candidate" aria-describedby="recipe-reference-hint" disabled><option value="">请先生成称量单</option></select>
+    </div>
+    <button type="button" id="recipe-reference-search" class="btn btn-secondary" aria-controls="recipe-reference-result" disabled>查找参考记录</button>
+  </div>
+  <p class="research-note" id="recipe-reference-status" role="status"></p>
+  <div id="recipe-reference-result" class="table-scroll" hidden>
+    <table class="data-table">
+      <caption>最近的内置记录（并列容差 10⁻⁸ 原子百分点，按 CSV 行号最多列 3 条）</caption>
+      <thead><tr><th scope="col">CSV 行号</th><th scope="col">记录配方</th><th scope="col">记录 Tc（K）</th></tr></thead>
+      <tbody id="recipe-reference-samples"></tbody>
+    </table>
+  </div>
+</details>

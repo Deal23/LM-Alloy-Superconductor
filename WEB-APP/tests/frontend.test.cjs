@@ -80,6 +80,18 @@ test('prediction errors are rendered as text rather than executable markup', () 
   assert.doesNotMatch(elements.get('predict-result').innerHTML, /<script>/);
 });
 
+test('missing validation metrics are not rendered as a zero reliability score', () => {
+  const {run, elements} = createContext();
+  run(`renderPredictionResult({formula:'Ga', predicted_tc:1.2, reliability:{level:'未评估', score:null}})`);
+  let html = elements.get('predict-result').innerHTML;
+  assert.match(html, /1\.2/);
+  assert.match(html, /未评估/);
+  assert.doesNotMatch(html, /role="meter"|badge-danger/);
+  run(`renderPredictionResult({formula:'Ga', predicted_tc:1.2, reliability:{level:'低', score:0}})`);
+  html = elements.get('predict-result').innerHTML;
+  assert.match(html, /aria-valuenow="0"/);
+});
+
 test('dataset description renders markdown safely', () => {
   const { run } = createContext();
   const html = run('renderDescriptionMarkdown("## 数据说明\\n- **目标**：`Tc_K`\\n- <img src=x onerror=alert(1)>")');

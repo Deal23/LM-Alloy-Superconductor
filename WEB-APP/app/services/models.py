@@ -4,10 +4,12 @@ Lightweight model registry and prediction service.
 
 import json
 import logging
+import math
 import os
 import re
 import threading
 from datetime import datetime
+from numbers import Real
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -19,6 +21,32 @@ from utils import ELEMENT_MASS, parse_formula
 from utils.scope import parse_scoped_formula
 
 logger = logging.getLogger(__name__)
+
+
+def _same_model(record, key):
+    return isinstance(record, dict) and (key is None or all(record.get(k, key) == key for k in ("key", "model_key")))
+
+
+def _finite_metrics(raw, key=None) -> Dict[str, float]:
+    """Retain measured values field by field; a bad field is not a zero."""
+    if not _same_model(raw, key):
+        return {}
+    metrics = {}
+    for name, value in raw.items():
+        if not isinstance(name, str) or name in ("model_key", "key"):
+            continue
+        if isinstance(value, bool) or not isinstance(value, (Real, str)):
+            continue
+        try:
+            number = float(value)
+        except (ValueError, OverflowError):
+            continue
+        if not math.isfinite(number) or (name == "R2" and number > 1):
+            continue
+        if name in ("RMSE", "MAE", "MSE", "MARE", "SMAPE", "accuracy") and number < 0:
+            continue
+        metrics[name] = number
+    return metrics
 
 
 class ModelService:
@@ -49,24 +77,20 @@ class ModelService:
         return os.path.join(project_root, "data", "superconductors.csv")
 
     @classmethod
-    def _load_metrics(cls, model_dir: str, key: str) -> Dict[str, float]:
+    def _load_metrics(cls, model_dir: str, key: str, metadata=None) -> Dict[str, float]:
+        """Use only this exact key's records; a valid metrics-file field takes precedence."""
+        if metadata is None:
+            metadata = cls._read_metadata_file(model_dir, key)
+        metrics = _finite_metrics(metadata.get("metrics"), key) if _same_model(metadata, key) else {}
         path = os.path.join(model_dir, f"{key}_metrics.json")
-        if os.path.exists(path):
-            try:
-                with open(path, "r", encoding="utf-8") as f:
-                    metrics = json.load(f)
-                return {k: (round(float(v), 3) if isinstance(v, (int, float, str)) and v != "" else v) for k, v in metrics.items()}
-            except Exception as e:
-                logger.warning(f"Failed to load metrics for {key}: {e}")
-        # Fallback defaults
-        defaults = {
-            "RF": {"RMSE": 8.52, "R2": 0.92, "MARE": 0.15, "SMAPE": 12.3},
-            "ET": {"RMSE": 7.89, "R2": 0.94, "MARE": 0.12, "SMAPE": 10.5},
-        }
-        for k in [key, key.split("_")[0]]:
-            if k in defaults:
-                return defaults[k]
-        return defaults["ET"]
+        try:
+            with open(path, encoding="utf-8") as f:
+                metrics.update(_finite_metrics(json.load(f), key))
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, RecursionError) as exc:
+            logger.warning("Failed to read metrics for %s: %s", key, exc)
+        return metrics
 
     @classmethod
     def _read_metadata_file(cls, model_dir: str, key: str) -> Dict[str, Any]:
@@ -75,7 +99,8 @@ class ModelService:
             return {}
         try:
             with open(path, "r", encoding="utf-8") as f:
-                return json.load(f)
+                metadata = json.load(f)
+            return metadata if isinstance(metadata, dict) else {}
         except Exception as e:
             logger.warning(f"Failed to load metadata for {key}: {e}")
             return {}
@@ -85,7 +110,7 @@ class ModelService:
         """Return enriched metadata for a model on disk (no model loading)."""
         model_dir = cls._model_dir(project_root)
         meta = cls._read_metadata_file(model_dir, key)
-        metrics = cls._load_metrics(model_dir, key)
+        metrics = cls._load_metrics(model_dir, key, meta)
 
         model_path = os.path.join(model_dir, f"{key}.joblib")
         feature_path = os.path.join(model_dir, f"{key}_feature.joblib")
@@ -107,7 +132,7 @@ class ModelService:
         model_type = meta.get("model_type") or (key.split("_")[0] if "_" in key else key)
         return {
             "key": key,
-            "name": meta.get("display_name") or cls.display_name(key),
+            "name": meta.get("display_name") or cls.display_name(key, project_root),
             "type": model_type,
             "created_at": created_at,
             "file_size": file_size,
@@ -180,7 +205,10 @@ class ModelService:
     @classmethod
     def register(cls, key: str, model: Any, features: List[str], metrics: Optional[Dict] = None):
         with cls._lock:
-            cls._registry[key] = {"model": model, "features": list(features), "metrics": metrics or {}}
+            entry = {"model": model, "features": list(features)}
+            if metrics is not None:
+                entry["metrics"] = _finite_metrics(metrics, key)
+            cls._registry[key] = entry
             cls._active_key = key
 
     @classmethod
@@ -240,7 +268,7 @@ class ModelService:
     def active(cls) -> Optional[Dict[str, Any]]:
         with cls._lock:
             if cls._active_key and cls._active_key in cls._registry:
-                return {"key": cls._active_key, **cls._registry[cls._active_key]}
+                return {"key": cls._active_key, "metrics": {}, **cls._registry[cls._active_key]}
             return None
 
     @classmethod
@@ -253,7 +281,7 @@ class ModelService:
             "key": active["key"],
             "name": cls.display_name(active["key"]),
             "features_count": len(active.get("features", [])),
-            "metrics": active.get("metrics", {}),
+            "metrics": _finite_metrics(active.get("metrics"), active["key"]),
         }
 
     @classmethod
@@ -268,10 +296,7 @@ class ModelService:
         if m:
             try:
                 dt = datetime.fromtimestamp(int(m.group(1)))
-                metrics = cls._load_metrics(cls._model_dir(root), key)
-                r2 = metrics.get("R2")
-                suffix = f" · R²={r2}" if r2 is not None else ""
-                return f"{algo} · {dt.strftime('%Y-%m-%d %H:%M')}{suffix}"
+                return f"{algo} · {dt.strftime('%Y-%m-%d %H:%M')}"
             except (ValueError, OSError):
                 pass
         if "_web" in key:
@@ -304,10 +329,14 @@ class ModelService:
 
         model = entry["model"]
         features = entry["features"]
-        metrics = entry.get("metrics") or cls._load_metrics(cls._model_dir(project_root or ""), key)
+        model_dir = cls._model_dir(project_root or config.PROJECT_ROOT)
+        metadata = cls._read_metadata_file(model_dir, key)
+        # Even an empty evaluation snapshot belongs to this loaded estimator. Do not
+        # pair it with a new file (or a different project) that happens to reuse the key.
+        metrics = (_finite_metrics(entry["metrics"], key) if "metrics" in entry
+                   else cls._load_metrics(model_dir, key, metadata))
 
         # Parse formula
-        metadata = cls._read_metadata_file(cls._model_dir(project_root or config.PROJECT_ROOT), key)
         custom = metadata.get("composition_scope") == "custom"
         try:
             fractions = parse_scoped_formula(formula, unrestricted=custom)
@@ -340,7 +369,8 @@ class ModelService:
         reliability = cls._reliability(pred, tree_preds, fractions, features, metrics, None if custom else project_root)
         if custom:
             reliability["details"]["training_proximity"] = None
-            reliability["proximity_note"] = "自定义训练集邻近度未计算，评分使用中性默认值。"
+            reliability["proximity_note"] = ("自定义训练集邻近度未计算，评分使用中性默认值。"
+                                             if reliability["score"] is not None else "自定义训练集邻近度未计算。")
         return {
             "formula": formula,
             "predicted_tc": round(pred, 2),
@@ -348,20 +378,30 @@ class ModelService:
             "model": cls.display_name(key, project_root),
             "model_key": key,
             "reliability": reliability,
-            "interpretation": cls._interpretation(pred, reliability["level"]),
+            "interpretation": reliability.get("reason") or cls._interpretation(pred, reliability["level"]),
         }
 
     @classmethod
     def _reliability(cls, pred: float, tree_preds: Optional[np.ndarray], ratios: Dict[str, float],
                      features: List[str], metrics: Dict, project_root: Optional[str]) -> Dict[str, Any]:
-        std = float(np.std(tree_preds)) if tree_preds is not None and len(tree_preds) else 0.0
+        measured = _finite_metrics(metrics)
+        r2 = measured.get("R2")
+        has_trees = tree_preds is not None and len(tree_preds) > 0
+        std = float(np.std(tree_preds)) if has_trees else 0.0
+        if r2 is None:
+            return {
+                "score": None, "level": "未评估",
+                "reason": "此模型没有保存有效的验证集 R²，无法计算综合可靠度评分。Tc 仍是模型预测值，不是实测结果。",
+                "confidence_interval": f"± {1.96 * std:.2f} K" if has_trees else None,
+                "details": {"ensemble_std": round(std, 3) if has_trees else None, "training_proximity": None,
+                            "model_r2": None, "rmse": measured.get("RMSE")},
+            }
         std_score = max(0.0, 100.0 - std * 5.0)
 
         input_vec = np.array([ratios.get(e, 0.0) for e in features])
         proximity = cls._training_proximity(input_vec, features, project_root)
         proximity_score = proximity * 100.0
 
-        r2 = float(metrics.get("R2", 0.9))
         model_score = r2 * 100.0
 
         plausibility = cls._plausibility(pred)
@@ -385,7 +425,7 @@ class ModelService:
                 "ensemble_std": round(std, 3),
                 "training_proximity": round(proximity * 100, 1),
                 "model_r2": r2,
-                "rmse": float(metrics.get("RMSE", 0.0)),
+                "rmse": measured.get("RMSE"),
             },
         }
 

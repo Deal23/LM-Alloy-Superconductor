@@ -48,10 +48,24 @@ def test_workspace_renders_without_models(client):
             "theme-toggle", "image-dialog", "sidebar-backdrop", "viz-elements"} <= set(parser.ids)
     assert {"nav-explore", "section-explore", "sample-search", "sample-cards",
             "sample-board", "sample-export", "sample-to-batch"} <= set(parser.ids)
+    assert {"nav-recipes", "section-recipes"} <= set(parser.ids)
     assert [src.split("?")[0] for src in parser.scripts] == [
-        "/static/sample-report.js", "/static/sample-atlas.js", "/static/app.js"]
+        "/static/sample-report.js", "/static/sample-atlas.js", "/static/recipe-sheet.js",
+        "/static/recipe-reference.js", "/static/recipe-planner.js", "/static/app.js"]
     for src in parser.scripts:
         assert client.get(src).status_code == 200
+
+
+def test_first_weighing_request_does_not_load_a_model(monkeypatch):
+    monkeypatch.setattr(ModelService, "ensure_loaded", lambda *args: pytest.fail("unexpected model load"))
+    client = create_app().test_client()
+    result = client.post('/api/recipes/plan', json={
+        'basis': 'wt', 'sample_mass_g': 10,
+        'components': [{'element': 'Ga', 'percent': 75}, {'element': 'In', 'percent': 25}],
+    })
+    assert result.status_code == 200
+    assert result.json['model'] is None
+    assert [c['mass_g'] for c in result.json['rows'][0]['components']] == [7.5, 2.5]
 
 
 def test_resources_endpoint(client):
@@ -266,7 +280,7 @@ def test_builtin_dataset_details_are_read_only_and_paginated(client):
 
 
 @pytest.mark.parametrize("path", ["/static/app.js", "/static/style.css", "/static/sample-atlas.css",
-                                  "/static/atlas-grid.svg", "/workflow"])
+                                  "/static/atlas-grid.svg", "/static/recipe-planner.css", "/workflow"])
 def test_workspace_assets_and_legacy_route(client, path):
     assert client.get(path).status_code == 200
 

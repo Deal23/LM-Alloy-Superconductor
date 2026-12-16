@@ -93,15 +93,17 @@ def _read_builtin_samples(path, _file_version):
                 raise ValueError(f"第 {row} 行与表头列数不符")
             try:
                 formula, tc_k = fields[formula_col], float(fields[tc_col])
-                if not formula.strip() or not math.isfinite(tc_k):
+                if not formula.strip() or not math.isfinite(tc_k) or tc_k < 0:
                     raise ValueError
                 composition = {}
                 for i, symbol in elements:
                     fraction = float(fields[i])
-                    if not math.isfinite(fraction):
+                    if not 0 <= fraction <= 1:
                         raise ValueError
                     if fraction > 0:
                         composition[symbol] = fraction
+                if not composition:
+                    raise ValueError
             except ValueError:
                 raise ValueError(f"第 {row} 行的化学式、Tc_K 或原子分数无效") from None
             samples.append(_Sample(row, formula, tc_k, composition))
@@ -138,6 +140,21 @@ def _sample_query(args):
     return set(elements), min_tc, page
 
 
+def _builtin_sample_snapshot():
+    path = os.path.join(config.PROJECT_ROOT, BUILTIN_FILE)
+    try:
+        stat = os.stat(path)
+        version = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        return _read_builtin_samples(path, version), None
+    except FileNotFoundError:
+        message, status = "内置数据文件不存在", 404
+    except (OSError, UnicodeError, csv.Error):
+        message, status = "无法读取内置数据文件，请检查文件权限、UTF-8 编码和 CSV 格式", 500
+    except ValueError as exc:
+        message, status = f"内置数据格式错误：{exc}", 500
+    return None, (jsonify(error=message), status)
+
+
 @data_center_bp.route("/builtin/samples", methods=["GET"])
 def builtin_samples():
     try:
@@ -145,17 +162,9 @@ def builtin_samples():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    path = os.path.join(config.PROJECT_ROOT, BUILTIN_FILE)
-    try:
-        stat = os.stat(path)
-        version = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-        records = _read_builtin_samples(path, version)
-    except FileNotFoundError:
-        return jsonify({"error": "内置数据文件不存在"}), 404
-    except (OSError, UnicodeError, csv.Error):
-        return jsonify({"error": "无法读取内置数据文件，请检查文件权限、UTF-8 编码和 CSV 格式"}), 500
-    except ValueError as exc:
-        return jsonify({"error": f"内置数据格式错误：{exc}"}), 500
+    records, error = _builtin_sample_snapshot()
+    if error:
+        return error
 
     matches = [sample for sample in records
                if sample.tc_k >= min_tc and required <= sample.composition.keys()]
@@ -164,6 +173,58 @@ def builtin_samples():
                 "composition": [{"element": e, "fraction": f} for e, f in s.composition.items()]}
                for s in matches[start:start + SAMPLE_PAGE_SIZE]]
     return jsonify({"total": len(matches), "page": page, "page_size": SAMPLE_PAGE_SIZE, "samples": samples})
+
+
+def _reference_components(payload):
+    if not isinstance(payload, dict):
+        raise ValueError("请使用 JSON 对象提交候选的原子百分比")
+    components = payload.get("components")
+    if not isinstance(components, list) or not 1 <= len(components) <= 6:
+        raise ValueError("components 必须是包含 1 至 6 个组分的数组")
+    percents = {}
+    for part in components:
+        if not isinstance(part, dict):
+            raise ValueError("每个组分必须包含 element 和 at_pct")
+        element, pct = part.get("element"), part.get("at_pct")
+        if not isinstance(element, str) or element not in ALL_ELEMENTS:
+            raise ValueError("元素符号无效，请检查大小写")
+        if element in percents:
+            raise ValueError(f"元素 {element} 不能重复")
+        if type(pct) not in (int, float) or not 0 <= pct <= 100 + 1e-6:
+            raise ValueError(f"{element} 的 at_pct 必须为 0 至 100 的有限数值（容差 1e-6）")
+        percents[element] = pct
+    total = math.fsum(percents.values())
+    if abs(total - 100) > 1e-6:
+        raise ValueError("原子百分比合计必须为 100（容差 1e-6 个百分点）")
+    # Compare like with like: harmless rounding of the total is not compositional distance.
+    return {e: pct * (100 / total) for e, pct in percents.items() if pct > 0}
+
+
+@data_center_bp.route("/builtin/composition-reference", methods=["POST"])
+def builtin_composition_reference():
+    try:
+        percents = _reference_components(request.get_json(silent=True))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    records, error = _builtin_sample_snapshot()
+    if error:
+        return error
+
+    matches = []
+    for sample in records:
+        fractions = sample.composition
+        if fractions.keys() != percents.keys():
+            continue
+        total = math.fsum(fractions.values())
+        distance = 0.5 * math.fsum(abs(pct - 100 * (fractions[e] / total)) for e, pct in percents.items())
+        matches.append((distance, sample))
+    minimum = min((d for d, _ in matches), default=math.inf)
+    # Compare every row to the true minimum; tolerance ties are not transitive.
+    nearest = sorted((s for d, s in matches if d - minimum <= 1e-8), key=lambda s: s.row)
+    temperatures = [s.tc_k for s in nearest]
+    return jsonify(system_count=len(matches), nearest_count=len(nearest), distance_pp=minimum if nearest else None,
+                   min_tc_k=min(temperatures, default=None), max_tc_k=max(temperatures, default=None),
+                   samples=[{"row": s.row, "formula": s.formula, "tc_k": s.tc_k} for s in nearest[:3]])
 
 
 @data_center_bp.route("/<dataset_id>/analysis", methods=["GET"])

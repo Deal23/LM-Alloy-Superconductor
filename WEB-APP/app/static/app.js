@@ -173,12 +173,13 @@ function setLoading(btn, loading = true, text = '') {
 
 function switchTab(name) {
   if (!$(`section-${name}`)) name = 'dashboard';
+  const changed = state.currentTab !== name;
   state.currentTab = name;
 
   $$('.section').forEach(s => s.classList.remove('active'));
   const section = $(`section-${name}`);
   if (section) section.classList.add('active');
-  $('model-pill').hidden = name === 'explore'; // The atlas shows source records, not model output.
+  $('model-pill').hidden = name === 'explore' || name === 'recipes'; // Both work without an active model.
 
   $$('.nav-item').forEach(n => { n.classList.remove('active'); n.removeAttribute('aria-current'); });
   const nav = $(`nav-${name === 'visualization' ? 'data' : name}`);
@@ -191,10 +192,16 @@ function switchTab(name) {
   // Close mobile sidebar
   setSidebarOpen(false);
   if (window.location.hash !== `#${name}`) history.replaceState(null, '', `#${name}`);
+  if (changed) {
+    // A handoff from a card near the bottom should land at the new task's title.
+    window.scrollTo({top: 0, behavior: 'instant'});
+    $('page-title').focus({preventScroll: true});
+  }
 
   // Refresh data when entering certain tabs
   if (name === 'data') loadDatasets();
   if (name === 'explore') SampleAtlas.open();
+  if (name === 'recipes') RecipePlanner.open();
   if (name === 'dashboard') refreshStatus();
   if (name === 'models') loadModels();
   if (name === 'visualization') { populateAnalysisDatasets(); loadDatasetAnalysis(); renderAnalysisBatch(); }
@@ -230,7 +237,8 @@ function renderStatus() {
   if (state.model.loaded) {
     pill.classList.remove('loading');
     badge.style.background = 'var(--success)';
-    const label = `${state.model.name} · R² ${formatMetric(state.model.metrics?.R2, 3)}`;
+    const r2 = state.model.metrics?.R2;
+    const label = state.model.name + (Number.isFinite(r2) ? ` · R² ${formatMetric(r2, 3)}` : '');
     text.textContent = label;
     pill.title = label;
   } else {
@@ -617,6 +625,10 @@ async function handlePredict() {
   }
 }
 
+function reliabilityBadge(level) {
+  return level === '高' ? 'badge-success' : level === '中' ? 'badge-warning' : level === '低' ? 'badge-danger' : '';
+}
+
 function renderPredictionResult(res) {
   const container = $('predict-result');
   if (res.error) {
@@ -626,7 +638,8 @@ function renderPredictionResult(res) {
   }
 
   const r = res.reliability || {};
-  const levelClass = r.level === '高' ? 'badge-success' : r.level === '中' ? 'badge-warning' : 'badge-danger';
+  const levelClass = reliabilityBadge(r.level);
+  const score = Number.isFinite(r.score) ? Math.max(0, Math.min(100, r.score)) : null;
 
   container.innerHTML = `
     <div class="result">
@@ -637,14 +650,14 @@ function renderPredictionResult(res) {
         </div>
         <div style="text-align:right">
           <div class="result-tc" title="${escapeHtml(res.predicted_tc)} K">${formatMetric(res.predicted_tc, 2)} <span style="font-size:0.9rem;color:var(--muted)">K</span></div>
-          <span class="badge ${levelClass}" style="margin-top:6px">可靠度: ${escapeHtml(r.level || '未知')} · ${formatMetric(r.score, 1)}</span>
+          <span class="badge ${levelClass}" style="margin-top:6px">可靠度: ${escapeHtml(r.level || '未评估')}${score === null ? '' : ` · ${formatMetric(score, 1)}`}</span>
         </div>
       </div>
       <p style="color:var(--muted);font-size:0.92rem">${escapeHtml(res.interpretation)}</p>
       ${r.proximity_note ? `<p class="research-note">${escapeHtml(r.proximity_note)}</p>` : ''}
-      <div class="reliability-meter" role="meter" aria-label="启发式可靠度评分" aria-valuenow="${Math.max(0, Math.min(100, Number(r.score) || 0))}" aria-valuemin="0" aria-valuemax="100"><div style="width:${Math.max(0, Math.min(100, Number(r.score) || 0))}%"></div></div>
+      ${score === null ? '' : `<div class="reliability-meter" role="meter" aria-label="启发式可靠度评分" aria-valuenow="${score}" aria-valuemin="0" aria-valuemax="100"><div style="width:${score}%"></div></div>`}
       <div class="metric-row">
-        <div class="metric-box"><div class="label">模型估计区间</div><div class="num" title="${escapeHtml(r.confidence_interval || '-')}">${escapeHtml(r.confidence_interval || '-')}</div></div>
+        <div class="metric-box"><div class="label">树间离散范围（±1.96σ）</div><div class="num" title="${escapeHtml(r.confidence_interval || '-')}">${escapeHtml(r.confidence_interval || '-')}</div></div>
         <div class="metric-box"><div class="label">树间标准差</div><div class="num">${formatMetric(r.details?.ensemble_std, 2)}</div></div>
         <div class="metric-box"><div class="label">训练邻近度</div><div class="num">${r.details?.training_proximity == null ? '未计算' : `${formatMetric(r.details.training_proximity, 1)}%`}</div></div>
         <div class="metric-box"><div class="label">模型 R²</div><div class="num" title="${formatMetric(r.details?.model_r2, 3)}">${formatMetric(r.details?.model_r2, 3)}</div></div>
@@ -723,7 +736,7 @@ function renderBatchResults(results) {
     if (r.error) {
       return `<tr><td>${i + 1}</td><td>${escapeHtml(r.formula)}</td><td colspan="3" style="color:var(--danger)">${escapeHtml(r.error)}</td></tr>`;
     }
-    const levelClass = r.reliability?.level === '高' ? 'badge-success' : r.reliability?.level === '中' ? 'badge-warning' : 'badge-danger';
+    const levelClass = reliabilityBadge(r.reliability?.level);
     return `    <tr>
       <td>${i + 1}</td>
       <td title="${escapeHtml(r.formula)}">${escapeHtml(r.formula)}</td>
@@ -748,7 +761,7 @@ function renderBatchResults(results) {
 function csvCell(value) {
   const text = String(value ?? '');
   // Prevent spreadsheet formula execution when exported user input is opened.
-  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  const safe = /^(?:\s*[=+\-@]|[\t\r\n])/.test(text) ? `'${text}` : text;
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
@@ -1551,6 +1564,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('predict-result').setAttribute('aria-live', 'polite');
   $('batch-result').setAttribute('aria-live', 'polite');
   SampleAtlas.init();
+  if (typeof RecipeReference !== 'undefined') RecipeReference.init();
+  if (typeof RecipePlanner !== 'undefined') RecipePlanner.init();
   switchTab(window.location.hash.slice(1) || 'dashboard');
   loadDatasets();
   loadResourceInfo();

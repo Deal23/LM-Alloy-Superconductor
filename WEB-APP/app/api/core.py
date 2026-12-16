@@ -418,7 +418,7 @@ def task_download(task_name: str):
 @core_bp.route("/reliability_explanation", methods=["GET"])
 def reliability_explanation():
     return jsonify({
-        "description": "预测可靠度评分基于以下因素综合评估：",
+        "description": "以下权重用于启发式比较，不是实验成功概率；缺少验证 R² 时不计算综合评分。",
         "factors": [
             {"name": "ensemble_std", "weight": "35%", "description": "树模型预测方差，越小越确定"},
             {"name": "training_proximity", "weight": "30%", "description": "输入配方与训练集的邻近程度"},
@@ -426,8 +426,9 @@ def reliability_explanation():
             {"name": "tc_plausibility", "weight": "10%", "description": "预测温度是否在物理合理范围"},
         ],
         "levels": {
-            "高": "分数 ≥ 75，建议相信预测结果",
-            "中": "分数 50-75，供参考，建议实验验证",
-            "低": "分数 < 50，模型外推，需谨慎",
+            "高": "分数 ≥ 75，仍需实验验证",
+            "中": "50 ≤ 分数 < 75，供研究参考",
+            "低": "分数 < 50，需谨慎解释",
+            "未评估": "缺少有效验证 R²，不报告综合评分",
         },
     })

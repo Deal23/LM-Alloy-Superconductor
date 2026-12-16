@@ -71,8 +71,8 @@ def _allowed(name):
         return False
     if len(path.parts) == 1:
         return name in {"run.py", "requirements.txt", "README.md", "LICENSE", "CITATION.cff"}
-    if name == "docs/FILE_LOCATIONS.md":
-        return True
+    if name in {"docs/FILE_LOCATIONS.md", "docs/ga-in-comparison.svg", "docs/ga-in-sn-weighing.csv"}:
+        return True  # Shipped examples linked by the README, not users' exported results.
     if path.parts[0] not in {"app", "ml", "utils", "scripts"}:
         return False
     return not (path.parts[:2] == ("ml", "models") or any(p.startswith(".") or p == "__pycache__" for p in path.parts))

@@ -98,6 +98,20 @@ def test_repository_archive_preserves_local_data(tmp_path, monkeypatch):
     assert not (tmp_path / "ml/models/model.joblib").exists()
 
 
+def test_weighing_assets_are_shipped_without_managing_user_exports(tmp_path, monkeypatch):
+    personal = tmp_path / 'docs/my-weighing.csv'
+    personal.parent.mkdir()
+    personal.write_text('my lab notes')
+    files = {'app/__init__.py': '__version__ = "0.1.1"', 'run.py': 'run', 'requirements.txt': 'req',
+             'utils/atomic_masses.csv': 'mass table', 'docs/ga-in-sn-weighing.csv': 'example sheet',
+             'docs/my-weighing.csv': 'not managed'}
+    mock_release(monkeypatch, package(files))
+    updates.apply_update(tmp_path, '0.1.1')
+    assert (tmp_path / 'utils/atomic_masses.csv').read_text() == 'mass table'
+    assert (tmp_path / 'docs/ga-in-sn-weighing.csv').read_text() == 'example sheet'
+    assert personal.read_text() == 'my lab notes'
+
+
 def test_remote_and_cross_origin_update_denied(monkeypatch):
     from app import create_app
     from app.services.models import ModelService

@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 // Drive the same form and board handlers as the browser, without a DOM package.
 function workspace(fetchSamples) {
-  const elements = new Map(), tabs = [], requests = [];
+  const elements = new Map(), tabs = [], requests = [], recipes = [];
   function $(id) {
     if (!elements.has(id)) elements.set(id, {
       value: '', innerHTML: '', textContent: '', hidden: false, style: {}, attributes: {}, events: {},
@@ -24,6 +24,7 @@ function workspace(fetchSamples) {
     URLSearchParams, navigator: {}, document: {addEventListener() {}},
     getSampleData(url) { const q = new URL(url, 'http://localhost').searchParams; requests.push(q); return fetchSamples(q); },
     onTab: name => tabs.push(name),
+    RecipePlanner: {fromSample: sample => recipes.push(sample)},
   });
   for (const file of ['sample-report.js', 'sample-atlas.js', 'app.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../app/static', file), 'utf8'), context);
@@ -34,7 +35,7 @@ function workspace(fetchSamples) {
   const clickRow = (id, key, row) => $(id).events.click({target: {
     closest: selector => selector === (key === 'pickRow' ? '[data-pick-row]' : '[data-remove-row]') ? {dataset: {[key]: row}} : null,
   }});
-  return { $, requests, tabs, open: () => vm.runInContext('SampleAtlas.open()', context),
+  return { $, requests, tabs, recipes, open: () => vm.runInContext('SampleAtlas.open()', context),
     pick: row => clickRow('sample-cards', 'pickRow', row), remove: row => clickRow('sample-selected', 'removeRow', row) };
 }
 const row = (id, formula, tc_k = 0) => ({row: id, formula, tc_k, composition: [{element: 'Ga', fraction: 1}]});
@@ -80,6 +81,17 @@ test('shortlist retains separate source rows across pages but transfers only new
   assert.equal($('batch-input').value, 'MgB2,Ga\nIn\nNb');
   assert.deepEqual(tabs, ['batch']);
   assert.equal(requests.length, 2); // no prediction or training request
+});
+
+test('recipe handoff preserves the stored fractions and source row, without another request', async () => {
+  const sample = {row: 42, formula: 'Ga50In50', tc_k: 4, composition: [
+    {element: 'Ga', fraction: .622}, {element: 'In', fraction: .378}]};
+  const { $, open, recipes, requests } = workspace(() => page([sample]));
+  await open();
+  assert.match($('sample-cards').innerHTML, /data-recipe-row="42"/);
+  $('sample-cards').events.click({target: {closest: s => s === '[data-recipe-row]' ? {dataset:{recipeRow:'42'}} : null}});
+  assert.deepEqual(recipes, [sample]);
+  assert.equal(requests.length, 1);
 });
 
 test('distinguishes no matches from an unavailable data source and allows retry', async () => {
