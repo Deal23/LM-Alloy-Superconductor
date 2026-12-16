@@ -185,7 +185,8 @@ def test_fixed_mass_predicts_only_feasible_rows_using_unchanged_features(client,
     pd.testing.assert_frame_equal(fixed_frame, total_frame.iloc[kept].reset_index(drop=True), check_exact=True)
     for row, i in zip(plan["rows"], kept):
         assert row["delta_pct"] == legacy_rows[i]["delta_pct"]
-        assert row["predicted_tc_k"] == legacy_rows[i]["predicted_tc_k"]
+        # BLAS can round the same dot product differently for different batch sizes.
+        np.testing.assert_array_max_ulp(row["predicted_tc_k"], legacy_rows[i]["predicted_tc_k"], maxulp=2)
         nb, sn = row["components"]
         assert nb["mass_g"] == 120000
         assert row["sample_mass_g"] == pytest.approx(nb["mass_g"] + sn["mass_g"])
