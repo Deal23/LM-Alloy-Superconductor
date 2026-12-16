@@ -1,17 +1,19 @@
+import csv
 import os
 import json
 import time
 import uuid
 import math
 from collections import Counter
-from typing import Any, Dict
+from functools import lru_cache
+from typing import Any, Dict, NamedTuple
 
 import pandas as pd
 from flask import Blueprint, request, jsonify
 from werkzeug.utils import secure_filename
 
 from app.config import config
-from utils.scope import parse_scoped_formula
+from utils.scope import ALL_ELEMENTS, parse_scoped_formula
 
 
 data_center_bp = Blueprint("data_center", __name__, url_prefix="/api/dataset")
@@ -19,10 +21,12 @@ data_center_bp = Blueprint("data_center", __name__, url_prefix="/api/dataset")
 UPLOAD_DIR = config.UPLOADS_DIR
 METADATA_FILE = os.path.join(UPLOAD_DIR, "datasets.json")
 BUILTIN_ID = "builtin"
+BUILTIN_FILE = "data/superconductors.csv"
+SAMPLE_PAGE_SIZE = 6
 
 
 def _builtin_dataset():
-    path = os.path.join(config.PROJECT_ROOT, "data", "superconductors.csv")
+    path = os.path.join(config.PROJECT_ROOT, BUILTIN_FILE)
     available = os.path.isfile(path)
     rows = valid_rows = None
     if available:
@@ -34,7 +38,7 @@ def _builtin_dataset():
             available = False
     return {
         "id": BUILTIN_ID, "name": "LM 基础数据",
-        "file_path": "data/superconductors.csv", "builtin": True,
+        "file_path": BUILTIN_FILE, "builtin": True,
         "rows": rows, "valid_rows": valid_rows, "available": available,
         "description": "不含 O/H、至少含一种金属的超导材料组成与临界温度数据。",
     }
@@ -62,6 +66,104 @@ def list_datasets():
     metadata = _load_metadata()
     datasets = sorted(metadata.values(), key=lambda x: x.get("created_at", ""), reverse=True)
     return jsonify({"success": True, "datasets": [_builtin_dataset(), *datasets]})
+
+
+class _Sample(NamedTuple):
+    row: int
+    formula: str
+    tc_k: float
+    composition: dict[str, float]
+
+
+@lru_cache(maxsize=1)
+def _read_builtin_samples(path, _file_version):
+    """Cache one sorted snapshot; keep only positive element fractions in memory."""
+    samples = []
+    with open(path, encoding="utf-8-sig", newline="") as file:
+        reader = csv.reader(file, strict=True)
+        header = next(reader, [])
+        elements = [(i, name) for i, name in enumerate(header) if name in ALL_ELEMENTS]
+        if not {"formula", "Tc_K"}.issubset(header) or not elements or len(set(header)) != len(header):
+            raise ValueError("表头须包含 formula、Tc_K 和元素原子分数列，且列名不能重复")
+        formula_col, tc_col = header.index("formula"), header.index("Tc_K")
+        for row, fields in enumerate(reader, start=2):
+            if not fields:
+                continue
+            if len(fields) != len(header):
+                raise ValueError(f"第 {row} 行与表头列数不符")
+            try:
+                formula, tc_k = fields[formula_col], float(fields[tc_col])
+                if not formula.strip() or not math.isfinite(tc_k):
+                    raise ValueError
+                composition = {}
+                for i, symbol in elements:
+                    fraction = float(fields[i])
+                    if not math.isfinite(fraction):
+                        raise ValueError
+                    if fraction > 0:
+                        composition[symbol] = fraction
+            except ValueError:
+                raise ValueError(f"第 {row} 行的化学式、Tc_K 或原子分数无效") from None
+            samples.append(_Sample(row, formula, tc_k, composition))
+    samples.sort(key=lambda sample: sample.tc_k, reverse=True)  # Stable for repeated measurements.
+    return samples
+
+
+def _sample_query(args):
+    if any(key not in ("elements", "min_tc", "page") or len(values) != 1 for key, values in args.lists()):
+        raise ValueError("仅支持 elements、min_tc 和 page 参数，每项只能提供一次")
+    raw = args.get("elements", "").strip()
+    elements = [part.strip() for part in raw.split(",")] if raw else []
+    if len(elements) > 6:
+        raise ValueError("最多指定 6 个元素符号")
+    if not all(symbol in ALL_ELEMENTS for symbol in elements):
+        raise ValueError("元素符号无效，请注意大小写并用英文逗号分隔")
+    if len(set(elements)) != len(elements):
+        raise ValueError("元素符号不能重复")
+
+    raw_tc = args.get("min_tc", "0")
+    try:
+        min_tc = float(raw_tc)
+        if not math.isfinite(min_tc) or min_tc < 0 or "_" in raw_tc:
+            raise ValueError
+    except ValueError:
+        raise ValueError("min_tc 必须为非负有限数值") from None
+    raw_page = args.get("page", "1").strip()
+    try:
+        page = int(raw_page)
+        if not raw_page.isdecimal() or page < 1:
+            raise ValueError
+    except ValueError:
+        raise ValueError("页码 page 必须为正整数") from None
+    return set(elements), min_tc, page
+
+
+@data_center_bp.route("/builtin/samples", methods=["GET"])
+def builtin_samples():
+    try:
+        required, min_tc, page = _sample_query(request.args)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    path = os.path.join(config.PROJECT_ROOT, BUILTIN_FILE)
+    try:
+        stat = os.stat(path)
+        version = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        records = _read_builtin_samples(path, version)
+    except FileNotFoundError:
+        return jsonify({"error": "内置数据文件不存在"}), 404
+    except (OSError, UnicodeError, csv.Error):
+        return jsonify({"error": "无法读取内置数据文件，请检查文件权限、UTF-8 编码和 CSV 格式"}), 500
+    except ValueError as exc:
+        return jsonify({"error": f"内置数据格式错误：{exc}"}), 500
+
+    matches = [sample for sample in records
+               if sample.tc_k >= min_tc and required <= sample.composition.keys()]
+    start = (page - 1) * SAMPLE_PAGE_SIZE
+    samples = [{"row": s.row, "formula": s.formula, "tc_k": s.tc_k,
+                "composition": [{"element": e, "fraction": f} for e, f in s.composition.items()]}
+               for s in matches[start:start + SAMPLE_PAGE_SIZE]]
+    return jsonify({"total": len(matches), "page": page, "page_size": SAMPLE_PAGE_SIZE, "samples": samples})
 
 
 @data_center_bp.route("/<dataset_id>/analysis", methods=["GET"])

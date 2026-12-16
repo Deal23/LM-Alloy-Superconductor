@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="505" viewBox="0 0 1280 505" role="img" aria-labelledby="report-title" aria-describedby="report-desc" xml:lang="zh-CN" font-family="sans-serif" fill="#163438">
+<title id="report-title">超导样本临界温度对照</title>
+<desc id="report-desc">条长从 0 K 起按同一比例绘制。
+超导样本临界温度对照（2 条记录）
+数据集记录值，非模型预测
+
+CSV 第 8608 行｜Ga0.8In0.2V3｜Tc：12.7 K
+原子分数（最多 4 位有效数字）：Ga 0.2 · In 0.05 · V 0.75
+
+CSV 第 11812 行｜Au0.92Ga0.06In0.02｜Tc：0.13 K
+原子分数（最多 4 位有效数字）：Au 0.92 · Ga 0.06 · In 0.02
+
+来源：LM-based-SC 冻结数据 · data/superconductors.csv / Tc_K
+同一配方可能有多条记录，测量条件可能不同；仅凭组成和 Tc 不能判定样品物态。
+项目 GitHub：https://github.com/Deal23/LM-Alloy-Superconductor</desc>
+<rect width="1280" height="505" fill="#fff"/>
+<rect width="1280" height="6" fill="#08676a"/>
+<text x="52" y="44" fill="#08676a" font-size="18" font-weight="600">LMSC　/　液态金属基合金超导工作台</text>
+<text x="1228" y="44" text-anchor="end" fill="#4c6669" font-size="18">选中 2 条记录</text>
+<text x="52" y="94" font-size="43" font-weight="700">超导样本临界温度对照</text>
+<text x="1228" y="91" text-anchor="end" fill="#08676a" font-size="20">数据集记录值，非模型预测</text>
+<line x1="52" x2="1228" y1="115" y2="115" stroke="#163438"/>
+<text x="52" y="149" font-size="20" font-weight="600">记录、配方与组成</text>
+<text x="52" y="178" font-size="17" fill="#4c6669">原子分数（最多 4 位有效数字）</text>
+<text x="730" y="149" font-size="20" font-weight="600">临界温度 Tc（K）</text>
+<text x="730" y="178" font-size="17" fill="#4c6669">0 K</text>
+<text x="1228" y="178" text-anchor="end" font-size="17" fill="#4c6669">12.7 K</text>
+<path d="M 730 194 v -5 H 1228 v 5" fill="none" stroke="#4c6669"/>
+<g class="sample-row">
+  <text x="52" y="218" font-size="16" fill="#4c6669">CSV 第 8608 行</text>
+  <text class="formula" font-family="monospace" font-size="25" font-weight="600"><tspan x="52" y="249">Ga0.8In0.2V3</tspan></text>
+  <text class="composition" font-family="monospace" font-size="17" fill="#4c6669"><tspan x="52" y="275">Ga 0.2 · In 0.05 · V 0.75</tspan></text>
+  <text x="1228" y="242" class="tc-value" text-anchor="end" font-size="29" font-weight="600" fill="#08676a">12.7 K</text>
+
+  <rect class="tc-track" x="730" y="254" width="498" height="10" fill="#e3edeb"/>
+  <rect class="tc-bar" x="730" y="254" width="498" height="10" fill="#08676a"/>
+  <line x1="730" x2="730" y1="251" y2="267" stroke="#4c6669"/>
+  <line x1="52" x2="1228" y1="293" y2="293" stroke="#cbd9d7"/>
+</g>
+<g class="sample-row">
+  <text x="52" y="316" font-size="16" fill="#4c6669">CSV 第 11812 行</text>
+  <text class="formula" font-family="monospace" font-size="25" font-weight="600"><tspan x="52" y="347">Au0.92Ga0.06In0.02</tspan></text>
+  <text class="composition" font-family="monospace" font-size="17" fill="#4c6669"><tspan x="52" y="373">Au 0.92 · Ga 0.06 · In 0.02</tspan></text>
+  <text x="1228" y="340" class="tc-value" text-anchor="end" font-size="29" font-weight="600" fill="#08676a">0.13 K</text>
+
+  <rect class="tc-track" x="730" y="352" width="498" height="10" fill="#e3edeb"/>
+  <rect class="tc-bar" x="730" y="352" width="5.097637795275591" height="10" fill="#08676a"/>
+  <line x1="730" x2="730" y1="349" y2="365" stroke="#4c6669"/>
+  <line x1="52" x2="1228" y1="391" y2="391" stroke="#cbd9d7"/>
+</g>
+<rect x="0" y="397" width="1280" height="108" fill="#eff5f3"/>
+<text x="52" y="428" font-size="18" font-weight="600">来源：LM-based-SC 冻结数据 · data/superconductors.csv / Tc_K</text>
+<text x="52" y="457" font-size="17" fill="#4c6669">同一配方可能有多条记录，测量条件可能不同；仅凭组成和 Tc 不能判定样品物态。</text>
+<text x="52" y="484" font-size="17" fill="#4c6669">项目 GitHub：https://github.com/Deal23/LM-Alloy-Superconductor</text>
+</svg>

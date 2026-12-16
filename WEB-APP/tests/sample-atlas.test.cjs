@@ -1,0 +1,96 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+// Drive the same form and board handlers as the browser, without a DOM package.
+function workspace(fetchSamples) {
+  const elements = new Map(), tabs = [], requests = [];
+  function $(id) {
+    if (!elements.has(id)) elements.set(id, {
+      value: '', innerHTML: '', textContent: '', hidden: false, style: {}, attributes: {}, events: {},
+      classList: {contains: () => true},
+      addEventListener(name, callback) { this.events[name] = callback; },
+      setAttribute(k, v) { this.attributes[k] = v; }, getAttribute(k) { return this.attributes[k]; },
+      setCustomValidity(message) { this.validityMessage = message; }, reportValidity() {},
+      focus() {}, select() {}, querySelector() { return null; },
+    });
+    return elements.get(id);
+  }
+  $('sample-min-tc').value = '0';
+  $('sample-elements').value = 'Ga, In';
+  const context = vm.createContext({
+    URLSearchParams, navigator: {}, document: {addEventListener() {}},
+    getSampleData(url) { const q = new URL(url, 'http://localhost').searchParams; requests.push(q); return fetchSamples(q); },
+    onTab: name => tabs.push(name),
+  });
+  for (const file of ['sample-report.js', 'sample-atlas.js', 'app.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../app/static', file), 'utf8'), context);
+  }
+  context.document.getElementById = $;
+  context.document.querySelectorAll = () => [];
+  vm.runInContext('fetchJson = getSampleData; switchTab = onTab; toast = () => {}; SampleAtlas.init()', context);
+  const clickRow = (id, key, row) => $(id).events.click({target: {
+    closest: selector => selector === (key === 'pickRow' ? '[data-pick-row]' : '[data-remove-row]') ? {dataset: {[key]: row}} : null,
+  }});
+  return { $, requests, tabs, open: () => vm.runInContext('SampleAtlas.open()', context),
+    pick: row => clickRow('sample-cards', 'pickRow', row), remove: row => clickRow('sample-selected', 'removeRow', row) };
+}
+const row = (id, formula, tc_k = 0) => ({row: id, formula, tc_k, composition: [{element: 'Ga', fraction: 1}]});
+const page = (samples, n = 1, total = samples.length) => ({page: n, page_size: 6, total, samples});
+
+test('normalizes element queries and does not allow an old response to replace newer results', async () => {
+  let finishOld;
+  const { $, open, requests } = workspace(q => q.get('elements') === 'Ga,In'
+    ? new Promise(resolve => { finishOld = resolve; }) : page([row(4, '<updated>')]));
+  const first = open();
+  $('sample-elements').value = 'sn，NB sn';
+  $('sample-min-tc').value = '12';
+  $('sample-search').events.submit({preventDefault() {}});
+  await new Promise(resolve => setImmediate(resolve));
+  finishOld(page([row(2, 'old')]));
+  await first;
+  assert.equal(requests[1].get('elements'), 'Sn,Nb');
+  assert.equal(requests[1].get('min_tc'), '12');
+  assert.match($('sample-cards').innerHTML, /&lt;updated&gt;/);
+  assert.doesNotMatch($('sample-cards').innerHTML, /old|<updated>/);
+  $('sample-elements').value = 'Ga0.8In0.2';
+  $('sample-search').events.submit({preventDefault() {}});
+  assert.match($('sample-elements').validityMessage, /元素符号/);
+  assert.equal(requests.length, 2);
+});
+
+test('shortlist retains separate source rows across pages but transfers only new formulas to a draft', async () => {
+  const { $, open, pick, remove, requests, tabs } = workspace(q => q.get('page') === '1'
+    ? page([row(2, 'Ga'), row(3, 'Ga'), row(4, 'In'), row(5, 'Sn'), row(6, 'V')], 1, 8)
+    : page([row(8, 'Nb')], 2, 8));
+  await open();
+  for (const id of [2, 3, 4, 5, 6]) pick(id);
+  assert.equal($('sample-selected-count').textContent, '4 / 4');
+  assert.doesNotMatch($('sample-selected').innerHTML, /NaN|第 6 行/);
+  await $('sample-next').events.click();
+  assert.equal($('sample-selected-count').textContent, '4 / 4');
+  remove(5); pick(8);
+  await $('sample-copy').events.click(); // clipboard not available: use manual copy
+  assert.equal($('sample-copy-manual').hidden, false);
+  assert.match($('sample-summary').value, /Tc_K/);
+  $('batch-input').value = 'MgB2,Ga';
+  $('sample-to-batch').events.click();
+  assert.equal($('batch-input').value, 'MgB2,Ga\nIn\nNb');
+  assert.deepEqual(tabs, ['batch']);
+  assert.equal(requests.length, 2); // no prediction or training request
+});
+
+test('distinguishes no matches from an unavailable data source and allows retry', async () => {
+  let fail = true;
+  const { $, open } = workspace(() => { if (fail) throw Error('内置数据文件不存在'); return page([]); });
+  await open();
+  assert.equal($('sample-status').textContent, '内置数据文件不存在');
+  assert.match($('sample-cards').innerHTML, /data-sample-retry/);
+  fail = false;
+  await $('sample-cards').events.click({target: {closest: s => s === '[data-sample-retry]'}});
+  assert.match($('sample-cards').innerHTML, /没有符合条件的记录/);
+  assert.equal($('sample-pagination').hidden, true);
+  assert.equal($('sample-export').disabled, true);
+});

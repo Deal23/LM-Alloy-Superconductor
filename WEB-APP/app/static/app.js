@@ -178,6 +178,7 @@ function switchTab(name) {
   $$('.section').forEach(s => s.classList.remove('active'));
   const section = $(`section-${name}`);
   if (section) section.classList.add('active');
+  $('model-pill').hidden = name === 'explore'; // The atlas shows source records, not model output.
 
   $$('.nav-item').forEach(n => { n.classList.remove('active'); n.removeAttribute('aria-current'); });
   const nav = $(`nav-${name === 'visualization' ? 'data' : name}`);
@@ -193,6 +194,7 @@ function switchTab(name) {
 
   // Refresh data when entering certain tabs
   if (name === 'data') loadDatasets();
+  if (name === 'explore') SampleAtlas.open();
   if (name === 'dashboard') refreshStatus();
   if (name === 'models') loadModels();
   if (name === 'visualization') { populateAnalysisDatasets(); loadDatasetAnalysis(); renderAnalysisBatch(); }
@@ -238,7 +240,8 @@ function renderStatus() {
     pill.title = text.textContent;
   }
 
-  // Dashboard card
+  // Don't fill the first visit with empty model metrics.
+  $('dashboard-model-stats').hidden = !state.model.loaded;
   const cardName = $('dash-model-name');
   const cardR2 = $('dash-model-r2');
   const cardRmse = $('dash-model-rmse');
@@ -316,6 +319,7 @@ async function refreshAllModelSelects() {
       .map(id => loadModelOptions(id, state.model?.key, options)));
     $('btn-load-model').disabled = !options.length;
     $('dash-model-empty').hidden = Boolean(options.length);
+    $('batch-model-empty').hidden = Boolean(options.length);
   } catch (e) {
     toast(e.message, 'error');
   }
@@ -586,6 +590,7 @@ async function handlePredict() {
   const input = $('predict-input');
   const formula = input.value.trim();
   if (!formula) return toast('请输入化学式', 'error');
+  if ($('predict-model').disabled && !$('predict-model').value) return toast('预测需要本地模型。可先训练，也可去样本馆查看数据记录。');
 
   const btn = $('btn-predict');
   setLoading(btn, true, '预测中');
@@ -669,6 +674,7 @@ async function handleBatchPredict() {
   const area = $('batch-input');
   const raw = area.value.trim();
   if (!raw) return toast('请输入化学式列表', 'error');
+  if ($('batch-model').disabled && !$('batch-model').value) return toast('请先训练或加载本地模型，配方会保留在这里。');
 
   const formulas = parseBatchInput(raw);
   if (!formulas.length) return toast('未解析到有效化学式', 'error');
@@ -750,10 +756,14 @@ function exportBatchCsv() {
   const rows = [['formula', 'predicted_tc_K', 'reliability_level', 'reliability_score', 'error'],
     ...state.batchResults.map(r => [r.formula, r.predicted_tc, r.reliability?.level, r.reliability?.score, r.error])];
   const blob = new Blob(['\uFEFF' + rows.map(row => row.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  downloadBlob(blob, `LMSC_predictions_${new Date().toISOString().slice(0, 10)}.csv`);
+}
+
+function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `LMSC_predictions_${new Date().toISOString().slice(0, 10)}.csv`;
+  link.download = filename;
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -1540,6 +1550,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   $$('.nav-icon').forEach(el => el.setAttribute('aria-hidden', 'true'));
   $('predict-result').setAttribute('aria-live', 'polite');
   $('batch-result').setAttribute('aria-live', 'polite');
+  SampleAtlas.init();
   switchTab(window.location.hash.slice(1) || 'dashboard');
   loadDatasets();
   loadResourceInfo();

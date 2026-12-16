@@ -6,7 +6,7 @@ from app.config import config
 from app.logging_config import setup_logging
 from app.services.models import ModelService
 
-__version__ = "0.1.4"
+__version__ = "0.2.0"
 
 
 def create_app() -> Flask:

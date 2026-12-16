@@ -46,7 +46,12 @@ def test_workspace_renders_without_models(client):
     assert len(parser.ids) == len(set(parser.ids))
     assert {"dash-formula", "btn-dash-predict", "model-notice", "batch-count",
             "theme-toggle", "image-dialog", "sidebar-backdrop", "viz-elements"} <= set(parser.ids)
-    assert parser.scripts == ["/static/app.js?v=24"]
+    assert {"nav-explore", "section-explore", "sample-search", "sample-cards",
+            "sample-board", "sample-export", "sample-to-batch"} <= set(parser.ids)
+    assert [src.split("?")[0] for src in parser.scripts] == [
+        "/static/sample-report.js", "/static/sample-atlas.js", "/static/app.js"]
+    for src in parser.scripts:
+        assert client.get(src).status_code == 200
 
 
 def test_resources_endpoint(client):
@@ -260,7 +265,8 @@ def test_builtin_dataset_details_are_read_only_and_paginated(client):
     assert client.get("/api/dataset/builtin/preview?page=0").status_code == 400
 
 
-@pytest.mark.parametrize("path", ["/static/app.js", "/static/style.css", "/workflow"])
+@pytest.mark.parametrize("path", ["/static/app.js", "/static/style.css", "/static/sample-atlas.css",
+                                  "/static/atlas-grid.svg", "/workflow"])
 def test_workspace_assets_and_legacy_route(client, path):
     assert client.get(path).status_code == 200
 
