@@ -11,7 +11,7 @@ const WeighReview = (() => {
   // Compare the actual controls, not only input events (autofill and invalid number edits can bypass them).
   function formState() {
     if (!row) return '';
-    const fields = ['experiment', 'tc', 'note', ...sheet.base.elements.map(e => `mass-${e}`)];
+    const fields = ['experiment', 'tc', 'note', ...(sheet.base.fixed_stock ? ['stock-mass'] : []), ...sheet.base.elements.map(e => `mass-${e}`)];
     return JSON.stringify(fields.map(name => { const input = el(name); return [input.value, input.validity.badInput]; }));
   }
   function syncActions() {
@@ -40,7 +40,11 @@ const WeighReview = (() => {
     el('count').textContent = row ? `已记录 ${sheet.reviews.size} / ${rows.length} 份` : '';
   }
   function compare(actual) {
-    el('total').textContent = actual ? `总质量：目标 ${fmt(row.sample_mass_g)} g，实际 ${fmt(actual.total_g)} g（差 ${signed(actual.total_g - row.sample_mass_g)} g）。` : '';
+    const stock = sheet?.base.fixed_stock;
+    const stockLine = stock && actual ? `固定原料：计划 ${fmt(stock.mass_g)} g，实称 ${fmt(actual.stock_mass_g)} g。下表的元素当量是原料折算量与纯料补加量之和，不是分别称量的克数。` : '';
+    el('total').textContent = actual ? `总质量：目标 ${fmt(row.sample_mass_g)} g，实际 ${fmt(actual.total_g)} g（差 ${signed(actual.total_g - row.sample_mass_g)} g）。${stockLine}` : '';
+    const massHeading = el('comparison').parentElement?.tHead?.rows[0].cells[1];
+    if (massHeading) massHeading.textContent = stock ? '元素当量（g）' : '质量（g）';
     const cell = (target, value) => `<td>${fmt(target)} → ${fmt(value)}<small>Δ ${signed(value - target)}</small></td>`;
     el('comparison').innerHTML = actual ? row.components.map(c => {
       const a = actual.parts.get(c.element);
@@ -48,11 +52,15 @@ const WeighReview = (() => {
     }).join('') : '';
   }
   function showRecord() {
-    const record = row && sheet.reviews.get(row.offset);
-    el('masses').innerHTML = (row?.components || []).map(c => {
-      const symbol = escapeHtml(c.element), id = `recipe-review-mass-${symbol}`;
-      return `<div class="form-group"><label for="${id}">${symbol} 实称（g）<small>目标 ${fmt(c.mass_g)} g</small></label><input id="${id}" type="number" inputmode="decimal" min="0" step="any" required></div>`;
-    }).join('');
+    const record = row && sheet.reviews.get(row.offset), stock = row && sheet.base.fixed_stock;
+    const input = (name, label, grams, hint = '') => {
+      const id = `recipe-review-${escapeHtml(name)}`;
+      return `<div class="form-group"><label for="${id}">${escapeHtml(label)}（g）<small>目标 ${fmt(grams)} g${hint}</small></label><input id="${id}" type="number" inputmode="decimal" min="0" step="any" required></div>`;
+    };
+    el('masses').innerHTML = (stock ? input('stock-mass', '固定原料实称', stock.mass_g, '；未投入填 0') : '') +
+      (row?.components || []).map(c => stock ? input(`mass-${c.element}`, `${c.element} 纯料实际补加量`, c.add_g, '；未补加填 0')
+        : input(`mass-${c.element}`, `${c.element} 实称`, c.mass_g)).join('');
+    if (stock) el('stock-mass').value = record?.stock_mass_g ?? '';
     for (const c of row?.components || []) el(`mass-${c.element}`).value = record?.masses_g[c.element] ?? '';
     el('experiment').value = record?.experiment_id ?? '';
     el('tc').value = record?.measured_tc_k ?? '';
@@ -76,7 +84,8 @@ const WeighReview = (() => {
     if (!raw || !input.validity.valid || !Number.isFinite(value) || value < 0 ||
         (value === 0 && /[1-9]/.test(raw.split(/e/i)[0]))) {
       input.focus();
-      throw new Error(`${label}请填写非负的有限数值${optional ? '，未测请留空' : '，未称不能用空白代替 0'}。`);
+      const hint = optional ? '，未测请留空' : sheet.base.fixed_stock ? '；确实未投料才填 0，称量未知时请勿保存' : '，未称不能用空白代替 0';
+      throw new Error(`${label}请填写非负的有限数值${hint}。`);
     }
     return value;
   }
@@ -84,8 +93,10 @@ const WeighReview = (() => {
     event.preventDefault();
     if (!row) return;
     try {
+      const stock = sheet.base.fixed_stock;
       const record = {experiment_id: el('experiment').value, note: el('note').value, measured_tc_k: readNumber('tc', '实测 Tc', true),
-        masses_g: Object.fromEntries(sheet.base.elements.map(e => [e, readNumber(`mass-${e}`, `${e} 的实际称量`)]))};
+        ...(stock ? {stock_mass_g: readNumber('stock-mass', '固定原料的实际称量')} : {}),
+        masses_g: Object.fromEntries(sheet.base.elements.map(e => [e, readNumber(`mass-${e}`, `${e} 的实际${stock ? '纯料补加量' : '称量'}`)]))};
       const actual = RecipeSheet.actualComposition(sheet.base, record); // Validate the whole row before replacement.
       sheet.reviews.set(row.offset, record);
       savedForm = formState();

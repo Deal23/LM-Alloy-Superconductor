@@ -8,7 +8,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 
 from app.config import config
-from app.services.models import ModelService
+from app.services.models import ModelService, valid_model_key
 from utils.scope import ELEMENTS, METALS
 from ml.visualization import _plot_lock
 
@@ -24,12 +24,11 @@ def composition_map(elements, key, steps, fixed, dpi):
         raise ValueError("DPI 须为 72–600")
     if not isinstance(fixed, (int, float)) or isinstance(fixed, bool) or not math.isfinite(fixed) or not 0 <= fixed < 1:
         raise ValueError("第四元素原子分数须为 0–1（不含 1）")
-    available = {item['key'] for item in ModelService.list_available(config.PROJECT_ROOT)}
-    if key not in available:
+    if not valid_model_key(key) or key not in {m['key'] for m in ModelService.list_available(config.PROJECT_ROOT)}:
         raise ValueError("请选择可用模型")
-    if not ModelService.ensure_loaded(key, config.PROJECT_ROOT):
+    entry = ModelService.select(key, config.PROJECT_ROOT)
+    if entry is None:
         raise ValueError("模型加载失败")
-    entry = ModelService.active()
     features = entry['features']
     meta = ModelService._read_metadata_file(ModelService._model_dir(config.PROJECT_ROOT), key)
     if any(e not in features for e in elements):

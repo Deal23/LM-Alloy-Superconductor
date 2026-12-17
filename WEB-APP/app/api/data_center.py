@@ -25,15 +25,25 @@ BUILTIN_FILE = "data/superconductors.csv"
 SAMPLE_PAGE_SIZE = 6
 
 
+def _file_version(path):
+    stat = os.stat(path)
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+@lru_cache(maxsize=1)
+def _builtin_counts(path, _version):
+    # Only cache counts, not a mutable DataFrame. Replacing the frozen CSV invalidates the key.
+    data = pd.read_csv(path, usecols=["formula", "Tc_K"])
+    return len(data), int(data["Tc_K"].count())
+
+
 def _builtin_dataset():
     path = os.path.join(config.PROJECT_ROOT, BUILTIN_FILE)
     available = os.path.isfile(path)
     rows = valid_rows = None
     if available:
         try:
-            data = pd.read_csv(path, usecols=["formula", "Tc_K"])
-            rows = len(data)
-            valid_rows = int(data["Tc_K"].count())
+            rows, valid_rows = _builtin_counts(path, _file_version(path))
         except (OSError, ValueError, pd.errors.ParserError):
             available = False
     return {
@@ -143,9 +153,7 @@ def _sample_query(args):
 def _builtin_sample_snapshot():
     path = os.path.join(config.PROJECT_ROOT, BUILTIN_FILE)
     try:
-        stat = os.stat(path)
-        version = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-        return _read_builtin_samples(path, version), None
+        return _read_builtin_samples(path, _file_version(path)), None
     except FileNotFoundError:
         message, status = "内置数据文件不存在", 404
     except (OSError, UnicodeError, csv.Error):
@@ -238,7 +246,7 @@ def analyze_dataset(dataset_id):
     if not os.path.isfile(path):
         return jsonify({"error": "数据文件不存在"}), 404
     try:
-        threshold = request.args.get("threshold", default=0, type=float)
+        threshold = request.args.get("threshold", type=float) if "threshold" in request.args else 0.0
         if threshold is None or not math.isfinite(threshold) or threshold < 0:
             return jsonify({"error": "Tc 阈值必须为非负数"}), 400
         df = pd.read_csv(path) if path.endswith(".csv") else pd.read_excel(path)

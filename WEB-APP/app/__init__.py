@@ -1,12 +1,9 @@
-import os
-
-from flask import Flask, redirect, render_template, request, url_for
+from flask import Flask, redirect, render_template, url_for
 
 from app.config import config
 from app.logging_config import setup_logging
-from app.services.models import ModelService
 
-__version__ = "0.5.0"
+__version__ = "0.6.2"
 
 
 def create_app() -> Flask:
@@ -49,17 +46,5 @@ def create_app() -> Flask:
     def workflow():
         # Workflow is now integrated into the SPA; keep redirect for bookmarks.
         return render_template("index.html", app_version=__version__)
-
-    # Preload default model lazily on first request if needed
-    _preloaded = False
-
-    @app.before_request
-    def preload_default_model():
-        nonlocal _preloaded
-        if request.endpoint == "core.health" or request.blueprint in (None, recipes_bp.name, data_center_bp.name):
-            return  # Pages, static experiments, status probes and data lookups need no model.
-        if not _preloaded and ModelService.active() is None:
-            ModelService.ensure_loaded("ET", config.PROJECT_ROOT)
-            _preloaded = True
 
     return app

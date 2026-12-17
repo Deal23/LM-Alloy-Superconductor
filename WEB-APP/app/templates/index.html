@@ -10,7 +10,7 @@
   <script>try { document.documentElement.dataset.theme = localStorage.getItem('lmsc-theme') || 'light'; } catch (_) { /* storage is optional */ }</script>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=15">
   <link rel="stylesheet" href="{{ url_for('static', filename='sample-atlas.css') }}?v=3">
-  <link rel="stylesheet" href="{{ url_for('static', filename='recipe-planner.css') }}?v=3">
+  <link rel="stylesheet" href="{{ url_for('static', filename='recipe-planner.css') }}?v=6">
   <link rel="stylesheet" href="{{ url_for('static', filename='workspace.css') }}?v=1">
   <link rel="stylesheet" href="{{ url_for('static', filename='transition.css') }}?v=1">
 </head>
@@ -300,7 +300,7 @@ MgB2,39</pre>{% endcall %}</div>
         <section class="section" id="section-visualization">
           <button type="button" class="text-button" id="btn-analysis-back">← 返回数据集</button>
           <div class="panel">
-            <div class="panel-title"><h3>数据集分析</h3>{% call help('图表说明') %}<p>所有图表使用当前数据集和最低 Tc 条件。可导出 SVG，或展开下方选项生成 PNG。</p><p id="viz-resource"></p>{% endcall %}</div>
+            <div class="panel-title"><h3>数据集分析</h3>{% call help('图表说明') %}<p>数据集图表按所选数据集和最低 Tc 筛选。更改条件后请更新分析，再导出 SVG 或生成 PNG。「本次批量预测」只展示当前会话的预测结果。</p><p id="viz-resource"></p>{% endcall %}</div>
             <div class="form-grid">
               <div class="form-group"><label for="analysis-dataset">数据集</label><select id="analysis-dataset"><option value="builtin">LM-based 基础数据集</option></select></div>
               <div class="form-group"><label for="analysis-threshold">最低 Tc（K）</label><input type="number" id="analysis-threshold" value="0" min="0" step="any"></div>
@@ -456,12 +456,12 @@ MgB2,39</pre>{% endcall %}</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="{{ url_for('static', filename='sample-report.js') }}?v=1"></script>
   <script src="{{ url_for('static', filename='sample-atlas.js') }}?v=3"></script>
-  <script src="{{ url_for('static', filename='recipe-sheet.js') }}?v=3"></script>
+  <script src="{{ url_for('static', filename='recipe-sheet.js') }}?v=6"></script>
   <script src="{{ url_for('static', filename='recipe-reference.js') }}?v=1"></script>
-  <script src="{{ url_for('static', filename='weigh-review.js') }}?v=1"></script>
-  <script src="{{ url_for('static', filename='recipe-planner.js') }}?v=3"></script>
+  <script src="{{ url_for('static', filename='weigh-review.js') }}?v=2"></script>
+  <script src="{{ url_for('static', filename='recipe-planner.js') }}?v=6"></script>
   <script src="{{ url_for('static', filename='transition-math.js') }}?v=1"></script>
   <script src="{{ url_for('static', filename='transition-view.js') }}?v=1"></script>
-  <script src="{{ url_for('static', filename='app.js') }}?v=28"></script>
+  <script src="{{ url_for('static', filename='app.js') }}?v=29"></script>
 </body>
 </html>

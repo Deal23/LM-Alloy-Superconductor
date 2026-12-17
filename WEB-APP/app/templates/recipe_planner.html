@@ -17,25 +17,28 @@
         <button type="button" id="recipe-unlock" class="btn btn-secondary btn-sm" aria-controls="recipe-editor-fields" aria-describedby="recipe-edit-hint">修改配方…</button>
       </div>
       <fieldset id="recipe-editor-fields" aria-labelledby="recipe-editor-heading">
-      <div class="recipe-presets" role="group" aria-label="选择配方起点">
-        <button type="button" id="recipe-example-ga-in" class="atlas-chip">Ga–In 算例</button>
-        <button type="button" id="recipe-example-ga-in-sn" class="atlas-chip">Ga–In–Sn 研究配比</button>
+      <div id="recipe-origins">
+        <div class="recipe-presets" role="group" aria-label="选择配方起点">
+          <button type="button" id="recipe-example-ga-in" class="atlas-chip">Ga–In 算例</button>
+          <button type="button" id="recipe-example-ga-in-sn" class="atlas-chip">Ga–In–Sn 研究配比</button>
+        </div>
+        <p id="recipe-source" class="recipe-source" tabindex="-1"></p>
       </div>
-      <p id="recipe-source" class="recipe-source" tabindex="-1"></p>
 
       <div class="recipe-fields">
-        <div class="form-group">
-          <label for="recipe-basis">输入基准</label>
-          <select id="recipe-basis" aria-describedby="recipe-basis-hint">
-            <option value="wt">质量百分比（wt%）</option>
-            <option value="at">原子百分比（at%）</option>
-          </select>
-        </div>
         <div class="form-group">
           <label for="recipe-mass-mode">质量条件</label>
           <select id="recipe-mass-mode">
             <option value="total">每份总质量</option>
             <option value="component">固定单个元素质量</option>
+            <option value="stock">固定母体质量</option>
+          </select>
+        </div>
+        <div id="recipe-basis-field" class="form-group">
+          <label for="recipe-basis" id="recipe-basis-label">输入基准</label>
+          <select id="recipe-basis" aria-describedby="recipe-basis-hint">
+            <option value="wt">质量百分比（wt%）</option>
+            <option value="at">原子百分比（at%）</option>
           </select>
         </div>
         <div id="recipe-total-mass-field" class="form-group full">
@@ -52,30 +55,64 @@
         </div>
       </div>
       <p id="recipe-fixed-hint" hidden>每份固定该元素的克数，总质量按配比换算。</p>
-      <div class="recipe-component-head" aria-hidden="true"><span>元素</span><span id="recipe-unit">含量（wt%）</span></div>
-      <div id="recipe-components"></div>
-      <div class="recipe-line">
-        <button type="button" id="recipe-add" class="text-button">＋ 添加组分</button>
-        <output id="recipe-total" aria-live="polite"></output>
-      </div>
+      <fieldset id="recipe-stock-fields" hidden disabled>
+        <legend>母体（每份称一次）</legend>
+        <div class="recipe-fields">
+          <div class="form-group">
+            <label for="recipe-stock-definition">母体组成 <small id="recipe-stock-kind" aria-live="polite"></small></label>
+            <input id="recipe-stock-definition" type="text" placeholder="如 Nb₃Sn 或 Ga:In=3:1" maxlength="256" aria-describedby="recipe-stock-syntax" autocomplete="off" spellcheck="false" required>
+          </div>
+          <div class="form-group">
+            <label for="recipe-stock-mass">每份母体质量（g）</label>
+            <input id="recipe-stock-mass" type="number" inputmode="decimal" step="any" min="0.000001" max="1000000" placeholder="如 1.00" required>
+          </div>
+          <small id="recipe-stock-syntax">Ga3In 是原子比 3:1；Ga:In=3:1 是质量比，也可写 Ga:3, In:1，不必合计 100。</small>
+          <div id="recipe-target-definition-field" class="form-group full" hidden>
+            <label for="recipe-target-definition">目标组成（选填） <small id="recipe-target-kind" aria-live="polite"></small></label>
+            <input id="recipe-target-definition" type="text" placeholder="留空沿用母体，不补料" maxlength="256" aria-describedby="recipe-stock-syntax" autocomplete="off" spellcheck="false" disabled>
+          </div>
+          <div id="recipe-stock-policy-field" class="form-group full">
+            <label for="recipe-stock-policy">补料规则</label>
+            <select id="recipe-stock-policy" aria-describedby="recipe-stock-policy-hint">
+              <option value="minimum">最少补料</option>
+              <option value="outside">只补母体以外的元素</option>
+            </select>
+            <small id="recipe-stock-policy-hint"></small>
+          </div>
+        </div>
+        <div id="recipe-manual-target-field" hidden>
+          <label class="recipe-toggle" for="recipe-manual-target"><input id="recipe-manual-target" type="checkbox" aria-controls="recipe-target-fields"> 按百分比设置目标或梯度</label>
+        </div>
+        <button type="button" class="text-button" id="recipe-stock-example">试用：8 g Ga–In 母体补 Sn</button>
+      </fieldset>
+      <fieldset id="recipe-target-fields" aria-label="目标配比与梯度">
+        <p id="recipe-stock-target" hidden>目标配比（含母体带入的元素）</p>
+        <div class="recipe-component-head" aria-hidden="true"><span>元素</span><span id="recipe-unit">含量（wt%）</span></div>
+        <div id="recipe-components"></div>
+        <div class="recipe-line">
+          <button type="button" id="recipe-add" class="text-button">＋ 添加组分</button>
+          <output id="recipe-total" aria-live="polite"></output>
+        </div>
 
-      <div class="recipe-sweep-block">
-        <label class="recipe-toggle" for="recipe-sweep"><input id="recipe-sweep" type="checkbox" aria-controls="recipe-sweep-fields" checked> 在基准两侧生成梯度</label>
-        <fieldset id="recipe-sweep-fields" class="recipe-fields">
-          <legend class="recipe-sr-only">梯度设置</legend>
-          <div class="form-group"><label for="recipe-vary">变化元素</label><select id="recipe-vary"></select></div>
-          <div class="form-group"><label for="recipe-balance">反向补偿元素</label><select id="recipe-balance"></select></div>
-          <div class="form-group"><label for="recipe-step">步长（百分点）</label><input id="recipe-step" type="number" inputmode="decimal" min="0.000001" max="100" step="any" value="2" required></div>
-          <div class="form-group"><label for="recipe-each-side">每侧份数（1–5）</label><input id="recipe-each-side" type="number" inputmode="numeric" min="1" max="5" step="1" value="1" required></div>
-        </fieldset>
-      </div>
+        <div class="recipe-sweep-block">
+          <label class="recipe-toggle" for="recipe-sweep"><input id="recipe-sweep" type="checkbox" aria-controls="recipe-sweep-fields" checked> 在基准两侧生成梯度</label>
+          <fieldset id="recipe-sweep-fields" class="recipe-fields">
+            <legend class="recipe-sr-only">梯度设置</legend>
+            <div class="form-group"><label for="recipe-vary">变化元素</label><select id="recipe-vary"></select></div>
+            <div class="form-group"><label for="recipe-balance">反向补偿元素</label><select id="recipe-balance"></select></div>
+            <div class="form-group"><label for="recipe-step">步长（百分点）</label><input id="recipe-step" type="number" inputmode="decimal" min="0.000001" max="100" step="any" value="2" required></div>
+            <div class="form-group"><label for="recipe-each-side">每侧份数（1–5）</label><input id="recipe-each-side" type="number" inputmode="numeric" min="1" max="5" step="1" value="1" required></div>
+          </fieldset>
+        </div>
+      </fieldset>
       <button type="submit" class="btn btn-primary" id="recipe-generate" disabled>生成称量单</button>
       </fieldset>
       <p id="recipe-status" class="research-note" role="status"></p>
       <details class="context-help">
         <summary>称量说明</summary>
         <p id="recipe-source-detail"></p>
-        <p id="recipe-basis-hint">wt% 按质量计，at% 按原子数计。切换基准会换算组成，并关闭旧梯度。</p>
+        <p>母体和目标可各自用化学式或质量比。化学式下标表示原子数，支持 Nb₃Sn 和 (Nb0.9Ti0.1)3Sn；质量比表示各元素的相对质量份数。不从合金牌号猜组成。</p>
+        <p id="recipe-basis-hint">手动配比中，wt% 按质量计，at% 按原子数计。切换目标基准会换算百分比并关闭旧梯度，不改变母体。</p>
         <p>用量按名义质量计算，不计纯度和损耗。表格显示舍入值，CSV 保留更多位数。</p>
         <p>换算采用 periodictable 2.1.0 原子量表；无标准原子量时使用代表质量数。</p>
         <p>ΔTc 是同一模型下各份与基准的预测温差，不是实测值。</p>

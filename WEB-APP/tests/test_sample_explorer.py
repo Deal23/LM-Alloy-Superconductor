@@ -44,6 +44,31 @@ def table(tmp_path, monkeypatch):
     return path
 
 
+def test_dataset_menu_counts_only_reread_after_snapshot_changes(client, table, monkeypatch):
+    monkeypatch.setattr(data_center, '_load_metadata', lambda: {})
+    calls = []
+    read_csv = data_center.pd.read_csv
+
+    def counted(*args, **kwargs):
+        calls.append(args[0])
+        return read_csv(*args, **kwargs)
+
+    monkeypatch.setattr(data_center.pd, 'read_csv', counted)
+
+    def menu():
+        return client.get('/api/dataset/list').json['datasets'][0]
+
+    assert menu()['rows'] == menu()['valid_rows'] == 12
+    assert calls == [str(table)]
+    replacement = table.with_name('replacement.csv')
+    replacement.write_text('formula,Tc_K\nNb,9\nSn,\n', encoding='utf-8')
+    replacement.replace(table)
+    assert menu()['rows'] == 2 and menu()['valid_rows'] == 1
+    assert calls == [str(table), str(table)]
+    table.rename(replacement)
+    assert menu()['available'] is False and menu()['rows'] is None
+
+
 def test_element_intersection_preserves_measurements_and_pages(client, table):
     query = {"elements": "Nb, Sn"}
     response = client.get(URL, query_string=query)

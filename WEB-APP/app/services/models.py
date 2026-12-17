@@ -23,6 +23,12 @@ from utils.scope import parse_scoped_formula
 logger = logging.getLogger(__name__)
 
 
+def valid_model_key(key) -> bool:
+    """Accept a nonempty local filename stem, never a POSIX or Windows path."""
+    return (isinstance(key, str) and bool(key.strip()) and key not in (".", "..")
+            and not re.search(r"[/\\:\x00-\x1f\x7f]", key))
+
+
 def _same_model(record, key):
     return isinstance(record, dict) and (key is None or all(record.get(k, key) == key for k in ("key", "model_key")))
 
@@ -79,6 +85,8 @@ class ModelService:
     @classmethod
     def _load_metrics(cls, model_dir: str, key: str, metadata=None) -> Dict[str, float]:
         """Use only this exact key's records; a valid metrics-file field takes precedence."""
+        if not valid_model_key(key):
+            raise ValueError("Invalid model key")
         if metadata is None:
             metadata = cls._read_metadata_file(model_dir, key)
         metrics = _finite_metrics(metadata.get("metrics"), key) if _same_model(metadata, key) else {}
@@ -94,6 +102,8 @@ class ModelService:
 
     @classmethod
     def _read_metadata_file(cls, model_dir: str, key: str) -> Dict[str, Any]:
+        if not valid_model_key(key):
+            raise ValueError("Invalid model key")
         path = os.path.join(model_dir, f"{key}_metadata.json")
         if not os.path.exists(path):
             return {}
@@ -159,12 +169,13 @@ class ModelService:
         model_dir = cls._model_dir(project_root)
         if not os.path.isdir(model_dir):
             return []
-        active_key = cls._active_key
+        with cls._lock:
+            active_key = cls._active_key
         models = []
         for fn in os.listdir(model_dir):
             if fn.endswith(".joblib") and not fn.endswith("_feature.joblib"):
                 key = fn[:-7]
-                if os.path.exists(os.path.join(model_dir, f"{key}_feature.joblib")):
+                if valid_model_key(key) and os.path.exists(os.path.join(model_dir, f"{key}_feature.joblib")):
                     try:
                         info = cls.get_metadata(key, project_root)
                         info["active"] = (key == active_key)
@@ -177,33 +188,34 @@ class ModelService:
     @classmethod
     def delete(cls, key: str, project_root: str) -> Tuple[bool, str]:
         """Delete a model from disk and registry. Falls back to another model if active."""
+        if not valid_model_key(key):
+            return False, "Invalid model key"
         model_dir = cls._model_dir(project_root)
         files = [f"{key}.joblib", f"{key}_feature.joblib", f"{key}_metrics.json", f"{key}_metadata.json"]
         removed = []
-        for fn in files:
-            path = os.path.join(model_dir, fn)
-            if os.path.exists(path):
-                try:
-                    os.remove(path)
-                    removed.append(fn)
-                except Exception as e:
-                    return False, f"Failed to delete {fn}: {e}"
-
         with cls._lock:
+            for fn in files:
+                path = os.path.join(model_dir, fn)
+                if os.path.exists(path):
+                    try:
+                        os.remove(path)
+                        removed.append(fn)
+                    except Exception as e:
+                        return False, f"Failed to delete {fn}: {e}"
+
             cls._registry.pop(key, None)
             if cls._active_key == key:
                 cls._active_key = None
-
-        if cls._active_key is None:
-            fallback = cls.ensure_loaded("ET", project_root)
-            if not fallback:
+            if cls._active_key is None and not cls.select("ET", project_root, by_type=True):
                 available = cls.list_available(project_root)
                 if available:
-                    cls.ensure_loaded(available[0]["key"], project_root)
+                    cls.select(available[0]["key"], project_root, by_type=True)
         return True, f"Deleted {key} ({len(removed)} files)"
 
     @classmethod
     def register(cls, key: str, model: Any, features: List[str], metrics: Optional[Dict] = None):
+        if not valid_model_key(key):
+            raise ValueError("Invalid model key")
         with cls._lock:
             entry = {"model": model, "features": list(features)}
             if metrics is not None:
@@ -213,37 +225,44 @@ class ModelService:
 
     @classmethod
     def load(cls, key: str, project_root: str) -> Optional[str]:
-        """Load a model from disk into registry. Returns resolved key or None."""
+        """Load and activate this exact artifact pair from disk, never an alias."""
+        if not valid_model_key(key):
+            return None
         model_dir = cls._model_dir(project_root)
-        candidates = [key]
-        if key in {"ET", "RF"}:
-            candidates = [f"{key}_web", key]
+        model_path = os.path.join(model_dir, f"{key}.joblib")
+        feature_path = os.path.join(model_dir, f"{key}_feature.joblib")
+        with cls._lock:
+            if not os.path.isfile(model_path) or not os.path.isfile(feature_path):
+                return None
+            try:
+                model = load(model_path)
+                features = load(feature_path)
+                cls.register(key, model, features, cls._load_metrics(model_dir, key))
+            except Exception as e:
+                logger.error("Failed to load model %s: %s", key, e)
+                return None
+            logger.info("Loaded model: %s", key)
+            return key
 
-        for cand in candidates:
-            model_path = os.path.join(model_dir, f"{cand}.joblib")
-            feature_path = os.path.join(model_dir, f"{cand}_feature.joblib")
-            if os.path.exists(model_path) and os.path.exists(feature_path):
-                try:
-                    model = load(model_path)
-                    features = load(feature_path)
-                    if not isinstance(features, list):
-                        features = list(features)
-                    metrics = cls._load_metrics(model_dir, cand)
-                    cls.register(cand, model, features, metrics)
-                    logger.info(f"Loaded model: {cand}")
-                    return cand
-                except Exception as e:
-                    logger.error(f"Failed to load model {cand}: {e}")
-        logger.warning(f"Model not found: {key}")
+    @classmethod
+    def select(cls, key: str, project_root: str, *, by_type: bool = False) -> Optional[Dict[str, Any]]:
+        """Activate and snapshot one entry. Only legacy algorithm requests try *_web first."""
+        if not valid_model_key(key):
+            return None
+        candidates = (f"{key}_web", key) if by_type and key in ("ET", "RF") else (key,)
+        with cls._lock:
+            for candidate in candidates:
+                if candidate not in cls._registry and cls.load(candidate, project_root) is None:
+                    continue
+                cls._active_key = candidate
+                # register() replaces whole entries; this pair survives a later switch or deletion.
+                return {**cls._registry[candidate], "key": candidate}
         return None
 
     @classmethod
     def ensure_loaded(cls, key: str, project_root: str) -> Optional[str]:
-        with cls._lock:
-            if key in cls._registry:
-                cls._active_key = key
-                return key
-            return cls.load(key, project_root)
+        entry = cls.select(key, project_root)
+        return entry["key"] if entry is not None else None
 
     @classmethod
     def list_available(cls, project_root: str) -> List[Dict[str, Any]]:
@@ -256,7 +275,7 @@ class ModelService:
             if fn.endswith(".joblib") and not fn.endswith("_feature.joblib"):
                 key = fn[:-7]
                 feature_file = f"{key}_feature.joblib"
-                if os.path.exists(os.path.join(model_dir, feature_file)):
+                if valid_model_key(key) and os.path.exists(os.path.join(model_dir, feature_file)):
                     models.append({
                         "key": key,
                         "name": cls.display_name(key, project_root),
@@ -272,8 +291,9 @@ class ModelService:
             return None
 
     @classmethod
-    def status(cls) -> Dict[str, Any]:
-        active = cls.active()
+    def status(cls, entry: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        # A load response describes its own selection, not a later request's active key.
+        active = entry if entry is not None else cls.active()
         if not active:
             return {"loaded": False, "name": "未加载"}
         return {
@@ -306,25 +326,25 @@ class ModelService:
     # --- prediction helpers ------------------------------------------------
 
     @classmethod
-    def predict_formula(cls, formula: str, model_key: Optional[str] = None, project_root: Optional[str] = None) -> Dict[str, Any]:
-        key = model_key or cls._active_key
-        if not key and project_root:
-            # Try to load default ET
-            key = cls.ensure_loaded("ET", project_root)
-        if not key:
-            return {"error": "No model loaded"}
-
+    def default_prediction_key(cls, project_root: Optional[str]) -> Optional[str]:
+        """Use the active key, selecting the legacy ET default only on a cold prediction."""
         with cls._lock:
+            if cls._active_key is None and project_root:
+                cls.select("ET", project_root, by_type=True)
+            return cls._active_key
+
+    @classmethod
+    def predict_formula(cls, formula: str, model_key: Optional[str] = None, project_root: Optional[str] = None) -> Dict[str, Any]:
+        if model_key is not None and not valid_model_key(model_key):
+            return {"error": "Invalid model key"}
+        with cls._lock:
+            key = cls.default_prediction_key(project_root) if model_key is None else model_key
+            if key is None:
+                return {"error": "No model loaded"}
             entry = cls._registry.get(key)
-        if not entry:
-            # Auto-load the requested model from disk if possible
-            if project_root:
-                resolved = cls.load(key, project_root)
-                if resolved:
-                    key = resolved
-                    with cls._lock:
-                        entry = cls._registry.get(key)
-        if not entry:
+            if entry is None and project_root:
+                entry = cls.select(key, project_root)
+        if entry is None:
             return {"error": f"Model {key} not loaded"}
 
         model = entry["model"]

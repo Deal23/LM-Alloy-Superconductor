@@ -50,6 +50,8 @@ def test_workspace_renders_without_models(client):
             "sample-board", "sample-export", "sample-to-batch"} <= set(parser.ids)
     assert {"nav-recipes", "section-recipes", "recipe-mass-mode", "recipe-fixed-element", "recipe-fixed-mass",
             "dashboard-tools", "quick-heading"} <= set(parser.ids)
+    assert {"recipe-stock-definition", "recipe-stock-kind", "recipe-stock-mass", "recipe-stock-policy",
+            "recipe-target-definition", "recipe-manual-target", "recipe-target-fields"} <= set(parser.ids)
     assert {"nav-transition", "section-transition", "rt-input", "rt-analyze", "rt-demo", "rt-export",
             "rt-ref-min", "rt-ref-max", "recipe-review"} <= set(parser.ids)
     assert [src.split("?")[0] for src in parser.scripts] == [
@@ -60,10 +62,17 @@ def test_workspace_renders_without_models(client):
         assert client.get(src).status_code == 200
 
 
-@pytest.mark.parametrize('path', ['/', '/static/examples/rt-synthetic.csv', '/api/health'])
+@pytest.mark.parametrize('path', ['/', '/static/examples/rt-synthetic.csv', '/static/examples/ga-in-stock-demo.csv',
+                                  '/api/health', '/api/model_status', '/api/model_options', '/api/resources',
+                                  '/api/dataset/list', '/api/recipes/options'])
 def test_experimental_workspace_and_health_do_not_load_a_model(monkeypatch, path):
-    monkeypatch.setattr(ModelService, "active", lambda: None)
-    monkeypatch.setattr(ModelService, "ensure_loaded", lambda *args: pytest.fail("unexpected model load"))
+    def unexpected(*args, **kwargs):
+        pytest.fail("read-only workspace request attempted to load a model")
+
+    monkeypatch.setattr(ModelService, "_registry", {})
+    monkeypatch.setattr(ModelService, "_active_key", None)
+    monkeypatch.setattr(ModelService, "select", unexpected)
+    monkeypatch.setattr("app.services.models.load", unexpected)
     response = create_app().test_client().get(path)
     assert response.status_code == 200
     if path == '/api/health':
@@ -84,7 +93,7 @@ def test_cold_start_does_not_initialize_plot_renderer(tmp_path):
 
 
 def test_first_weighing_request_does_not_load_a_model(monkeypatch):
-    monkeypatch.setattr(ModelService, "ensure_loaded", lambda *args: pytest.fail("unexpected model load"))
+    monkeypatch.setattr(ModelService, "select", lambda *args, **kwargs: pytest.fail("unexpected model load"))
     client = create_app().test_client()
     result = client.post('/api/recipes/plan', json={
         'basis': 'wt', 'sample_mass_g': 10,
@@ -166,8 +175,8 @@ def test_composition_maps_use_selected_model(client, monkeypatch):
 
     entry = {"key": "ET_test", "features": ["Ga", "In", "Sn", "Bi"], "model": Model(), "metrics": {}}
     monkeypatch.setattr(ModelService, "list_available", lambda root: [{"key": "ET_test"}])
-    monkeypatch.setattr(ModelService, "ensure_loaded", lambda *args: "ET_test")
-    monkeypatch.setattr(ModelService, "active", lambda: entry)
+    monkeypatch.setattr(ModelService, "_registry", {entry["key"]: entry})
+    monkeypatch.setattr(ModelService, "_active_key", None)
     for elements, expected in [(["Ga", "In"], 5), (["Ga", "In", "Sn"], 15), (["Ga", "In", "Sn", "Bi"], 15)]:
         response = client.post('/api/visualize/composition', json={"elements": elements, "model_key": "ET_test", "steps": 4, "dpi": 72, "fixed_fraction": .2})
         assert response.status_code == 200, response.json
@@ -193,7 +202,7 @@ def test_phase_job_slices_and_streams_results(client, monkeypatch, tmp_path):
     key = 'ET_slice'
     monkeypatch.setattr(ModelService, '_registry', {key: {'model': Model(), 'features': ['Ga', 'In', 'Sn', 'Bi', 'Zn', 'Ag']}})
     monkeypatch.setattr(ModelService, 'list_available', lambda root: [{'key': key}])
-    monkeypatch.setattr(ModelService, 'ensure_loaded', lambda *args: key)
+    monkeypatch.setattr(ModelService, '_active_key', None)
     monkeypatch.setattr(phase_jobs.config, 'RESULTS_DIR', str(tmp_path))
     monkeypatch.setattr(phase_jobs, 'JOBS', {})
     payload = {'elements': ['Ga', 'In', 'Sn', 'Bi', 'Zn', 'Ag'], 'steps': 4, 'dpi': 72, 'fixed_percentages': [10, 5, 2], 'model_key': key}
@@ -264,7 +273,9 @@ def test_builtin_analysis_works_without_optional_visualization(client):
     assert sum(item["count"] for item in data["histogram"]) == data["count"]
     assert sum(item["count"] for item in data["components"]) == data["count"]
     assert "O" not in [item["label"] for item in data["elements"]]
-    assert client.get("/api/dataset/builtin/analysis?threshold=-1").status_code == 400
+    for invalid in ("-1", "typo", "", "nan"):
+        response = client.get("/api/dataset/builtin/analysis", query_string={"threshold": invalid})
+        assert response.status_code == 400 and "Tc 阈值" in response.json["error"]
     assert client.get("/api/dataset/absent/analysis").status_code == 404
 
 

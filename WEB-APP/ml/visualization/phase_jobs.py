@@ -15,7 +15,7 @@ import pandas as pd
 from matplotlib.ticker import PercentFormatter
 
 from app.config import config
-from app.services.models import ModelService
+from app.services.models import ModelService, valid_model_key
 from ml.visualization import _plot_lock
 from utils.scope import METALS
 
@@ -42,13 +42,12 @@ def validate(payload):
         raise ValueError("请为第四种及之后的元素填写固定原子百分比")
     if any(isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) or x < 0 for x in fixed) or sum(fixed) >= 100:
         raise ValueError("固定原子百分比须非负且总和小于 100")
-    available = {item["key"] for item in ModelService.list_available(config.PROJECT_ROOT)}
-    if key not in available or not ModelService.ensure_loaded(key, config.PROJECT_ROOT):
+    if not valid_model_key(key) or key not in {m["key"] for m in ModelService.list_available(config.PROJECT_ROOT)}:
         raise ValueError("请选择可用模型")
-    # Resolve by key, not active(): another request can switch the active model.
-    with ModelService._lock:
-        entry = ModelService._registry[key]
-        model, features = entry["model"], list(entry["features"])
+    entry = ModelService.select(key, config.PROJECT_ROOT)
+    if entry is None:
+        raise ValueError("模型加载失败")
+    model, features = entry["model"], list(entry["features"])
     if any(e not in features for e in elements):
         raise ValueError("所选元素必须包含在模型特征中")
     meta = ModelService._read_metadata_file(ModelService._model_dir(config.PROJECT_ROOT), key)

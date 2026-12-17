@@ -15,7 +15,7 @@ import pandas as pd
 from flask import Blueprint, jsonify, request, send_file
 
 from app.config import config
-from app.services.models import ModelService
+from app.services.models import ModelService, valid_model_key
 from app.services.tasks import TaskService
 from app.services.training import TrainingService
 from scripts.venv_path import APP_ID, checkout_id
@@ -134,11 +134,16 @@ def list_models():
     return jsonify({"models": ModelService.list_enriched(config.PROJECT_ROOT)})
 
 
-@core_bp.route("/models/<path:key>/load", methods=["POST"])
-def load_model_by_key(key: str):
-    resolved = ModelService.ensure_loaded(key, config.PROJECT_ROOT)
-    if resolved:
-        return jsonify({"success": True, "model_info": ModelService.status()})
+def _invalid_model_key():
+    return jsonify({"success": False, "error": "模型键必须是非空文件名，不能是路径"}), 400
+
+
+def _load_model(key, *, by_type=False):
+    if not valid_model_key(key):
+        return _invalid_model_key()
+    entry = ModelService.select(key, config.PROJECT_ROOT, by_type=by_type)
+    if entry is not None:
+        return jsonify({"success": True, "model_info": ModelService.status(entry)})
     return jsonify({
         "success": False,
         "error": f"Model {key} not found",
@@ -146,8 +151,15 @@ def load_model_by_key(key: str):
     }), 404
 
 
+@core_bp.route("/models/<path:key>/load", methods=["POST"])
+def load_model_by_key(key: str):
+    return _load_model(key)
+
+
 @core_bp.route("/models/<path:key>", methods=["DELETE"])
 def delete_model(key: str):
+    if not valid_model_key(key):
+        return _invalid_model_key()
     if not os.path.exists(os.path.join(config.PROJECT_ROOT, "ml", "models", f"{key}.joblib")):
         return jsonify({"success": False, "error": f"Model {key} not found"}), 404
     success, message = ModelService.delete(key, config.PROJECT_ROOT)
@@ -158,6 +170,8 @@ def delete_model(key: str):
 
 @core_bp.route("/models/<path:key>/rename", methods=["POST"])
 def rename_model(key: str):
+    if not valid_model_key(key):
+        return _invalid_model_key()
     available = {item["key"] for item in ModelService.list_available(config.PROJECT_ROOT)}
     if key not in available:
         return jsonify({"error": "模型不存在"}), 404
@@ -178,6 +192,8 @@ def batch_delete_models():
     keys = payload.get("keys", [])
     if not keys or not isinstance(keys, list):
         return jsonify({"success": False, "error": "No keys provided"}), 400
+    if not all(valid_model_key(key) for key in keys):
+        return _invalid_model_key()
 
     deleted, failed = [], []
     for key in keys:
@@ -201,15 +217,7 @@ def batch_delete_models():
 @core_bp.route("/load_model", methods=["POST"])
 def load_model():
     payload = request.get_json(silent=True) or {}
-    model_type = payload.get("model_type", "ET")
-    resolved = ModelService.ensure_loaded(model_type, config.PROJECT_ROOT)
-    if resolved:
-        return jsonify({"success": True, "model_info": ModelService.status()})
-    return jsonify({
-        "success": False,
-        "error": f"Model {model_type} not found",
-        "available": ModelService.list_available(config.PROJECT_ROOT),
-    }), 404
+    return _load_model(payload.get("model_type", "ET"), by_type=True)
 
 
 # ---------------------------------------------------------------------------
@@ -219,22 +227,33 @@ def load_model():
 
 @core_bp.route("/predict", methods=["POST"])
 def predict():
-    payload = request.get_json(silent=True) or {}
-    formula = payload.get("formula", "").strip()
-    model_key = payload.get("model_key")
-    if not formula:
-        return jsonify({"error": "No formula provided"}), 400
-    result = ModelService.predict_formula(formula, model_key, config.PROJECT_ROOT)
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "预测请求必须是 JSON 对象"}), 400
+    formula, model_key = payload.get("formula"), payload.get("model_key")
+    if model_key is not None and not valid_model_key(model_key):
+        return _invalid_model_key()
+    if not isinstance(formula, str) or not formula.strip():
+        return jsonify({"error": "请提供非空的化学式字符串"}), 400
+    result = ModelService.predict_formula(formula.strip(), model_key, config.PROJECT_ROOT)
     return jsonify(result)
 
 
 @core_bp.route("/batch_predict", methods=["POST"])
 def batch_predict():
-    payload = request.get_json(silent=True) or {}
-    formulas = payload.get("formulas", [])
-    model_key = payload.get("model_key")
-    if not formulas or not isinstance(formulas, list):
-        return jsonify({"error": "No formulas provided"}), 400
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "预测请求必须是 JSON 对象"}), 400
+    formulas, model_key = payload.get("formulas"), payload.get("model_key")
+    if model_key is not None and not valid_model_key(model_key):
+        return _invalid_model_key()
+    if not isinstance(formulas, list) or not formulas or not all(isinstance(f, str) for f in formulas):
+        return jsonify({"error": "请提供非空的化学式字符串列表"}), 400
+    if model_key is None:
+        # Bind even a default batch to one key; another request can switch the active model.
+        model_key = ModelService.default_prediction_key(config.PROJECT_ROOT)
+        if model_key is None:
+            return jsonify({"results": [{"error": "No model loaded"} for _ in formulas]})
     results = [ModelService.predict_formula(f.strip(), model_key, config.PROJECT_ROOT) for f in formulas]
     return jsonify({"results": results})
 

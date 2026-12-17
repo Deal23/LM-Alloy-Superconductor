@@ -14,7 +14,7 @@
 ### [`WEB-APP`](WEB-APP/) · 本地研究工作台
 
 - **查材料**：按元素和最低临界温度（Tc）筛选样本，导出记录对照图。
-- **做配样**：按总质量或单个元素质量设计梯度。称量后回填实际克数，[核对配比](WEB-APP/README.md#实称复核)。
+- **做配样**：固定每份总质量、单元素质量或[母体质量](WEB-APP/README.md#固定母体质量)，生成梯度称量单。称量后可[核对实际配比](WEB-APP/README.md#实称复核)。
 - **读曲线**：导入[电阻–温度（R–T）数据](WEB-APP/README.md#电阻转变分析)，按正常态电阻的 10%、50%、90% 判据读出转变温度。
 - **比预测**：用本地模型批量预测 Tc、筛选候选组成。前三项无需模型。
 
@@ -52,6 +52,7 @@ bash WEB-APP/scripts/install.sh --start
 | :--- | :--- | :--- |
 | 材料对照 | [两条含 Ga、In 的记录（SVG）](WEB-APP/docs/ga-in-comparison.svg) | 图中是数据集记录的 Tc，并非模型预测。 |
 | 梯度配样 | [Ga–In–Sn 称量单（CSV）](WEB-APP/docs/ga-in-sn-weighing.csv) | 每行一份样品，按组别逐份称量。 |
+| 固定母体配样 | [Ga–In 母体补 Sn（CSV）](WEB-APP/app/static/examples/ga-in-stock-demo.csv) | 每份称 8 g 的 Ga–In 母体（质量比 3:1），只需另补 2 g Sn，不重复称 Ga 和 In。 |
 | 称量复核 | [Ga–In 实称录入演示（CSV）](WEB-APP/app/static/examples/ga-in-weigh-demo.csv) | 演示中 In 从计划 25 wt.% 变为 25.5 wt.%；实测 Tc 留空。 |
 | 电阻转变 | [七个点的合成曲线（CSV）](WEB-APP/app/static/examples/rt-synthetic.csv) | 正常态区间选 6–8 K，50% 判据读数为 4.75 K。 |
 

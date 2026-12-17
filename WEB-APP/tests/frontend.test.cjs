@@ -31,6 +31,20 @@ test('metrics retain integer zeros and handle unavailable values', () => {
   assert.equal(run('formatMetric(Infinity)'), '-');
 });
 
+test('cold model menus keep the ET default without loading it and prioritise an active selection', async () => {
+  const {run} = createContext();
+  run(`let picks = [], endpoints = [], options = ['A', 'ET', 'ET_web'].map(key => ({key}));
+    fetchJson = async url => { endpoints.push(url); return {options}; };
+    loadModelOptions = (_id, key) => picks.push(key);
+    for (const id of ['btn-predict', 'btn-batch-predict']) $(id).getAttribute = () => null;`);
+  for (const [setup, key] of [['', 'ET_web'], ['state.model = {key:"A"}', 'A'], ['state.model = {}; options.pop()', 'ET']]) {
+    run(`${setup}; picks = []; endpoints = [];`);
+    await run('refreshAllModelSelects()');
+    assert.deepEqual(Array.from(run('picks')), Array(5).fill(key));
+    assert.deepEqual(Array.from(run('endpoints')), ['/api/model_options']);
+  }
+});
+
 test('chemical formula input accepts common separators without deduplicating', () => {
   const { run } = createContext();
   assert.equal(run('JSON.stringify(parseBatchInput("MgB2，YBa2Cu3O7;\\nMgB2；Ba0.5In0.5"))'),
@@ -120,6 +134,26 @@ test('downloadable R–T example reproduces the documented readings in both swee
       assert.ok(Number.isFinite(result[key]) && Math.abs(result[key] - expected) < 1e-12, key);
     }
   }
+});
+
+test('editing the Tc filter invalidates dataset exports and late replies but leaves the batch chart alone', async () => {
+  const {run} = createContext();
+  run(`document.querySelector = selector => selector.startsWith('.analysis-download') ? $(selector) : null;
+    $('analysis-dataset').value = 'builtin'; $('analysis-threshold').valueAsNumber = 5; $('viz-elements').value = 'Ga,In';
+    const sample = {name:'演示数据', count:1, min:7, max:7, mean:7,
+      histogram:[{label:'7 K',count:1}], elements:[{label:'Ga',count:1}], components:[{label:'1',count:1}]};
+    let respond; fetchJson = async () => sample;
+    renderAnalysisBars('analysis-batch', [{label:'Ga',count:2}]);`);
+  await run('loadDatasetAnalysis()');
+  assert.match(run("$('analysis-status').textContent"), /≥ 5 K/);
+  assert.deepEqual(Array.from(run('Object.keys(analysisCharts).sort()')), ['analysis-batch', 'analysis-components', 'analysis-elements', 'analysis-tc']);
+  const pending = run('fetchJson = () => new Promise(resolve => { respond = resolve; }); loadDatasetAnalysis()');
+  run(`$('analysis-threshold').valueAsNumber = NaN; invalidateDatasetPlots(); respond(sample);`);
+  await pending;
+  assert.ok(run('Number.isNaN(getVizParams().tc_threshold)')); // Empty is not the 0 K filter for PNGs either.
+  assert.deepEqual(Array.from(run('Object.keys(analysisCharts)')), ['analysis-batch']);
+  assert.equal(run(`document.querySelector('.analysis-download[data-chart="analysis-tc"]').disabled`), true);
+  assert.match(run("$('analysis-status').textContent"), /更新分析/);
 });
 
 test('dataset description renders markdown safely', () => {

@@ -5,6 +5,7 @@ const { join } = require('node:path');
 const vm = require('node:vm');
 
 const script = name => readFileSync(join(__dirname, '../app/static', name), 'utf8');
+const template = readFileSync(join(__dirname, '../app/templates/recipe_planner.html'), 'utf8');
 const options = () => ({ elements: ['Ga', 'In', 'Sn', 'Nb', 'Cu', 'Ti'], models: ['A', 'B'].map(key => ({key, name: `模型 ${key}`})) });
 // Fixture response, not a second conversion implementation. at_pct can be supplied by a test.
 function reply({basis, sample_mass_g = null, fixed_component = null, components, sweep, model_key}, offsets) {
@@ -25,16 +26,73 @@ function reply({basis, sample_mass_g = null, fixed_component = null, components,
     sweep, rows, skipped: 0, skipped_mass: 0, model};
 }
 
+const ratios = amounts => Object.entries(amounts).map(([element, ratio]) => ({element, ratio}));
+const gaInWt = [{element: 'Ga', percent: 75}, {element: 'In', percent: 25}];
+const gaInSnWt = [{element: 'Ga', percent: 60}, {element: 'In', percent: 20}, {element: 'Sn', percent: 20}];
+const gaStock = {basis: 'mass_ratio', components: ratios({Ga: 3, In: 1}), mass_g: 8, policy: 'minimum'};
+const gaExample = {basis: 'wt', target_mass_ratio: ratios({Ga: 60, In: 20, Sn: 20}), fixed_stock: gaStock, sweep: null};
+
+// Explicit physical feeds, independent of the requested target. Do not solve the recipe in the test double.
+function stockReply(q, {components = q.components ?? gaInSnWt, fractions = {Ga: .75, In: .25},
+  feeds = [[0, [0, 0, 2]]], spec = q.fixed_stock, skippedMass = 0} = {}) {
+  const p = reply({...q, components, sample_mass_g: 1}, feeds.map(([offset]) => offset));
+  p.fixed_stock = {...structuredClone(spec), wt_fractions: {...fractions}}; p.sample_mass_g = null;
+  if (q.target_mass_ratio) p.target_mass_ratio = structuredClone(q.target_mass_ratio);
+  p.skipped = 2 * (q.sweep?.each_side ?? 0) + 1 - feeds.length; p.skipped_mass = skippedMass;
+  for (const [i, r] of p.rows.entries()) {
+    const add = feeds[i][1]; r.sample_mass_g = spec.mass_g + add.reduce((a, b) => a + b, 0);
+    for (const [j, c] of r.components.entries()) {
+      c.stock_g = spec.mass_g * (fractions[c.element] ?? 0); c.add_g = add[j]; c.mass_g = c.stock_g + c.add_g;
+      c.wt_pct = c.mass_g / r.sample_mass_g * 100;
+    }
+    const moles = r.components.map(c => c.mass_g / p.molar_masses_g_mol[c.element]), total = moles.reduce((a, b) => a + b, 0);
+    r.components.forEach((c, j) => { c.at_pct = moles[j] / total * 100; });
+  }
+  return p;
+}
+
+// 0.01 mol Nb₃Sn, alone or with 0.01 mol Ga. Grouped formulas and equivalent mass ratios use the same feed masses.
+const nb3snMass = 3.9742911, nb3snFractions = {Nb: 2.7871911 / nb3snMass, Sn: 1.1871 / nb3snMass};
+const nbSnGa = [{element: 'Nb', percent: 60}, {element: 'Sn', percent: 20}, {element: 'Ga', percent: 20}];
+function niobiumReply(q, {addGa = true, stockFormula = 'Nb3Sn', targetFormula = addGa ? 'Nb3SnGa' : 'Nb3Sn'} = {}) {
+  const components = addGa ? nbSnGa : [{element: 'Nb', percent: 75}, {element: 'Sn', percent: 25}];
+  const spec = q.fixed_stock.basis === 'formula' ? {...q.fixed_stock, formula: stockFormula} : q.fixed_stock;
+  const p = stockReply(q, {components, spec, fractions: nb3snFractions, feeds: [[0, addGa ? [0, 0, .69723] : [0, 0]]]});
+  p.rows[0].components.forEach((c, i) => { c.at_pct = components[i].percent; });
+  if (q.target_formula) p.target_formula = targetFormula;
+  return p;
+}
+function enterStock(w, definition, grams, target = '') {
+  w.field('mass-mode', 'stock', 'change'); w.field('stock-definition', definition); w.field('stock-mass', String(grams));
+  w.field('target-definition', target);
+}
+
+async function loadStockExample(w) {
+  await w.planner.open(); w.field('mass-mode', 'stock', 'change');
+  w.server.plan = stockReply; w.server.allowReplace = true; await w.fire('stock-example');
+  w.server.allowReplace = false;
+  assert.equal(w.el('export').disabled, false, w.el('status').textContent);
+}
+
 function bench(withReference = false) {
   const nodes = new Map(), requests = [], exports = [], downloads = [], tabs = [], messages = [], references = [];
   const server = {options, plan: reply, allowReplace: false, confirmations: 0};
-  function node(id) {
-    if (!nodes.has(id)) nodes.set(id, {id, _value: '', get value() { return this._value; }, set value(v) { this._value = String(v); },
-      textContent: '', innerHTML: '', dataset: {}, events: {},
-      validity: {valid: true, badInput: false}, classList: {contains: () => true}, focus() {}, querySelectorAll: () => [],
-      addEventListener(type, fn) { this.events[type] = fn; }});
-    return nodes.get(id);
+  // Register only real template/rendered IDs: inventing missing nodes would hide bindings to removed selectors.
+  function register(markup) {
+    const ids = [];
+    for (const [tag, id] of markup.matchAll(/<[\w-]+\b[^<>]*?\sid="([^"]+)"[^>]*>/g)) {
+      nodes.set(id, {id, _value: tag.match(/\svalue="([^"]*)"/)?.[1] ?? '', get value() { return this._value; }, set value(v) { this._value = String(v); },
+        hidden: /\shidden\b/.test(tag), disabled: /\sdisabled\b/.test(tag), checked: /\schecked\b/.test(tag),
+        textContent: '', _html: '', _children: [], get innerHTML() { return this._html; },
+        set innerHTML(html) { this._children.forEach(k => nodes.delete(k)); this._children = register(html); this._html = html; },
+        dataset: {}, events: {}, validity: {valid: true, badInput: false}, classList: {contains: () => true}, focus() {}, querySelectorAll: () => [],
+        addEventListener(type, fn) { this.events[type] = fn; }});
+      ids.push(id);
+    }
+    return ids;
   }
+  register(template);
+  const node = id => nodes.get(id) ?? null;
   const context = vm.createContext({
     Blob, document: {getElementById: node, addEventListener() {}},
     confirm() { server.confirmations++; return server.allowReplace; },
@@ -59,6 +117,7 @@ function bench(withReference = false) {
   const el = name => node(`recipe-${name}`);
   const fire = (id, type = 'click', target = el(id)) => el(id).events[type]({target, preventDefault() {}});
   const field = (id, value, type = 'input') => { el(id).value = value; return fire(id, type); };
+  const toggle = (id, checked) => { el(id).checked = checked; return fire(id, 'change'); };
   const percent = (i, value) => fire('components', 'input', {dataset: {recipePercent: i}, value});
   const fixed = (element, grams) => {
     field('mass-mode', 'component', 'change'); field('fixed-element', element, 'change'); field('fixed-mass', grams);
@@ -67,7 +126,7 @@ function bench(withReference = false) {
   const actual = (name, value) => { const input = el(`review-${name}`); input.value = value; fire('review-form', 'input', input); };
   const specimen = offset => field('review-specimen', String(offset), 'change');
   const saveReview = () => fire('review-form', 'submit');
-  return {el, fire, field, percent, fixed, pick, actual, specimen, saveReview, planner, server, requests, exports, downloads, tabs, messages, references};
+  return {el, fire, field, toggle, percent, fixed, pick, actual, specimen, saveReview, planner, server, requests, exports, downloads, tabs, messages, references};
 }
 
 function assertCleared(w) {
@@ -78,20 +137,58 @@ function assertCleared(w) {
   const n = w.exports.length; w.fire('export'); assert.equal(w.exports.length, n);
 }
 
+function assertQuick(w, kind) {
+  assert.equal(w.el('mass-mode').value, 'stock'); assert.equal(w.el('manual-target').checked, false);
+  assert.match(w.el('stock-kind').textContent, kind);
+  for (const id of ['basis-field', 'target-fields', 'stock-policy-field']) assert.equal(w.el(id).hidden, true, id);
+  for (const id of ['stock-fields', 'stock-kind', 'stock-example', 'manual-target-field', 'target-definition-field']) assert.equal(w.el(id).hidden, false, id);
+  for (const id of ['stock-fields', 'stock-definition', 'target-definition', 'manual-target', 'stock-example']) assert.equal(w.el(id).disabled, false, id);
+  assert.equal(w.el('basis').disabled, true); assert.equal(w.el('target-fields').disabled, true);
+}
+
+async function rejectReply(w, respond, label, damage) {
+  w.server.plan = q => { const p = respond(q); damage(p, q); return p; };
+  const before = w.requests.length; await w.fire('form', 'submit');
+  assert.equal(w.requests.length, before + 1, label);
+  assert.match(w.el('status').textContent, /不完整|不符|不一致/, label); assertCleared(w);
+}
+
 test('mass controls are labeled in grams; weighing and source details are disclosed on demand', () => {
-  const html = readFileSync(join(__dirname, '../app/templates/recipe_planner.html'), 'utf8');
+  const html = template;
   for (const [field, label] of [['mass-mode', '质量条件'], ['mass', '每份总质量（g）'],
     ['fixed-element', '固定元素'], ['fixed-mass', '该元素每份质量（g）']]) {
     assert.ok(html.includes(`<label for="recipe-${field}">${label}</label>`));
     assert.ok(html.includes(`id="recipe-${field}"`));
   }
-  assert.match(html, /<option value="total">每份总质量<\/option>\s*<option value="component">固定单个元素质量<\/option>/);
+  const choices = id => {
+    const select = html.match(new RegExp(`<select\\b[^>]*id="recipe-${id}"[^>]*>([\\s\\S]*?)</select>`))[1];
+    return [...select.matchAll(/<option\b[^>]*value="([^"]+)"[^>]*>([^<]+)<\/option>/g)].map(m => [m[1], m[2].trim()]);
+  };
+  assert.deepEqual(choices('mass-mode').sort(), [['total', '每份总质量'], ['component', '固定单个元素质量'], ['stock', '固定母体质量']].sort());
+  assert.doesNotMatch(html, /\b(?:id|for)="recipe-(?:stock-basis|stock-formula|stock-composition|target-formula)"/);
+  assert.deepEqual(choices('basis').map(([basis]) => basis).sort(), ['at', 'wt']); // Manual target only.
+  const stockFields = html.match(/<fieldset\b[^>]*id="recipe-stock-fields"[^>]*>([\s\S]*?)<\/fieldset>/)[1];
+  const stockSelectors = stockFields.match(/<select\b[^>]*>/g) ?? [];
+  assert.equal(stockSelectors.length, 1); assert.match(stockSelectors[0], /\bid="recipe-stock-policy"/);
   assert.match(html, /每份固定该元素的克数，总质量按配比换算/);
   const help = html.match(/<details\b[^>]*>([\s\S]*?)<\/details>/)[1];
   assert.match(help, /<summary>称量说明<\/summary>/);
   for (const detail of ['recipe-source-detail', 'recipe-basis-hint', 'periodictable', '舍入']) assert.ok(help.includes(detail));
   const fields = html.match(/<fieldset id="recipe-editor-fields"[\s\S]*?id="recipe-generate"[^<]*<\/button>\s*<\/fieldset>/)[0];
-  for (const id of ['mass', 'fixed-mass', 'components', 'sweep', 'add', 'basis', 'generate']) assert.ok(fields.includes(`id="recipe-${id}"`));
+  for (const id of ['mass', 'fixed-mass', 'components', 'sweep', 'add', 'basis', 'generate', 'stock-example',
+    'basis-field', 'target-fields', 'stock-policy-field', 'stock-kind', 'target-definition-field']) assert.ok(fields.includes(`id="recipe-${id}"`), id);
+  for (const id of ['stock-mass', 'stock-policy', 'stock-definition', 'target-definition', 'manual-target']) {
+    assert.ok(fields.includes(`for="recipe-${id}"`) && fields.includes(`id="recipe-${id}"`), id);
+  }
+  assert.match(fields, /<label\b[^>]*for="recipe-stock-mass"[^>]*>[^<]*g[^<]*<\/label>/);
+  for (const id of ['stock-definition', 'target-definition']) {
+    const inputs = fields.match(new RegExp(`<input\\b[^>]*\\bid="recipe-${id}"[^>]*>`, 'g')) ?? [];
+    assert.equal(inputs.length, 1, id); assert.match(inputs[0], /type="text"/);
+    if (id === 'target-definition') assert.doesNotMatch(inputs[0], /\srequired\b/);
+  }
+  const toggle = fields.match(/<input\b[^>]*id="recipe-manual-target"[^>]*>/)[0];
+  assert.match(toggle, /type="checkbox"/); assert.doesNotMatch(toggle, /\schecked\b/);
+  assert.match(fields.match(/<label\b[^>]*for="recipe-manual-target"[^>]*>([\s\S]*?)<\/label>/)[1], /手动|百分比|梯度/);
   for (const id of ['unlock', 'review-save', 'export', 'predict']) assert.ok(html.includes(`id="recipe-${id}"`) && !fields.includes(`id="recipe-${id}"`));
   const review = html.match(/<details id="recipe-review" class="context-help">([\s\S]*?)<\/details>/)[1];
   assert.match(review, /不上传、不写入训练数据/); assert.match(review, /刷新前.*导出 CSV/);
@@ -491,6 +588,327 @@ test('the native editor lock protects unfinished work; cancel keeps it and rever
   assert.match(w.el('review-total').textContent, /e\+308/); assert.doesNotMatch(w.el('review-total').textContent + w.el('review-comparison').innerHTML, /Infinity|NaN/);
   w.server.allowReplace = true; w.fire('review-delete'); locked(false);
   assert.equal(w.el('review-count').textContent, '已记录 0 / 3 份');
+});
+
+test('one stock mode preserves inactive drafts; only a confirmed example replaces them with quick 3:1 stock and Sn makeup', async () => {
+  const w = bench(true); w.server.options = () => ({...options(), models: []}); await w.planner.open();
+  const n = w.requests.length; w.field('mass', '47'); w.fixed('In', '3'); w.percent(0, '70'); w.percent(1, '30');
+  w.field('mass-mode', 'stock', 'change'); assertCleared(w);
+  assert.equal(w.el('mass').disabled, true); assert.equal(w.el('fixed-mass').disabled, true);
+  for (const id of ['stock-definition', 'target-definition', 'stock-mass']) assert.equal(w.el(id).value, '', id);
+  w.field('stock-definition', 'GaIn'); w.field('stock-mass', '7'); w.field('target-definition', 'GaInSn');
+  assertQuick(w, /化学式|原子比/); await w.fire('stock-example');
+  assert.equal(w.server.confirmations, 1); assert.equal(w.requests.length, n); assert.equal(w.el('stock-definition').value, 'GaIn');
+  w.field('mass-mode', 'component', 'change');
+  assert.equal(w.el('stock-fields').hidden, true); assert.equal(w.el('fixed-element').value, 'In'); assert.equal(w.el('fixed-mass').value, '3');
+  await w.fire('form', 'submit'); assert.deepEqual(w.requests.at(-1).components.map(c => c.percent), [70, 30]);
+  w.field('mass-mode', 'stock', 'change'); assert.equal(w.el('stock-definition').value, 'GaIn'); assert.equal(w.el('target-definition').value, 'GaInSn');
+  assert.equal(w.el('mass').value, '47'); assert.equal(w.el('stock-mass').value, '7');
+  w.toggle('manual-target', true); w.field('stock-policy', 'outside', 'change'); w.toggle('sweep', true);
+  w.server.allowReplace = true; w.server.plan = stockReply; await w.fire('stock-example');
+  assert.deepEqual(w.requests.at(-1), gaExample); assertQuick(w, /质量比/);
+  assert.equal(w.el('stock-definition').value.replace(/\s/g, ''), 'Ga:In=3:1');
+  assert.equal(w.el('target-definition').value.replace(/\s/g, ''), 'Ga:In:Sn=60:20:20');
+  assert.equal(w.el('stock-mass').value, '8'); assert.equal(w.el('sweep').checked, false);
+  assert.equal(w.el('predict').disabled, true); assert.equal(w.el('export').disabled, false);
+  assert.match(w.el('summary').textContent, /Ga.*In.*质量比.*最少补料/); assert.doesNotMatch(w.el('summary').textContent, /undefined|NaN/);
+  assert.match(w.el('table').innerHTML, /称(?:原料|母体)：8 g（一次）.*总质量：10 g/s);
+  assert.match(w.el('table').innerHTML, /最终元素量（g）.*另称纯元素（g）/s);
+  assert.match(w.el('totals').textContent, /共 8 g（1 份 × 8 g） · 另称纯元素：Sn 2 g$/);
+  assert.doesNotMatch(w.el('totals').textContent, /Ga 6 g|In 2 g/);
+  w.fire('export'); const {source, plan} = w.exports.at(-1); assert.equal(source, null);
+  assert.deepEqual(plan.rows[0].components.map(c => [c.element, c.stock_g, c.add_g, c.mass_g]), [['Ga', 6, 0, 6], ['In', 2, 0, 2], ['Sn', 0, 2, 2]]);
+  w.actual('experiment', 'unfinished'); w.server.allowReplace = false; await w.fire('stock-example');
+  assert.equal(w.el('editor-fields').disabled, true); assert.equal(w.el('review-experiment').value, 'unfinished');
+});
+
+test('both definitions accept Chinese-delimited mass ratios without requiring percentages; invalid ratios never POST', async () => {
+  const w = bench(true); await loadStockExample(w);
+  async function invalid(field, value) {
+    const n = w.requests.length; w.field(field, value); await w.fire('form', 'submit');
+    assert.equal(w.requests.length, n, `${field}: ${value}`); assert.equal(w.el('status').dataset.error, 'true'); assertCleared(w);
+  }
+  for (const value of ['', '0', '-1', '0.0000009', '1000001']) await invalid('stock-mass', value);
+  w.field('stock-mass', '8'); await invalid('stock-definition', '  ');
+  for (const id of ['stock-definition', 'target-definition']) {
+    for (const text of ['Ga:3, In:1junk', 'Ga:3，In:1,', 'Ga=3, In=1', 'Ga:0x3, In:1', 'ga:3, In:1',
+      'Ga:3, Ga:1', 'Ga:Ga=3:1', 'Xx:3, In:1', 'Ga:3', 'Ga:3,In:0', 'Ga:3,,In:1', 'Ga:3,In:1e999',
+      'Ga:In=3', 'Ga:In=3:1:2', 'Ga:In=:1', 'Ga:In=3:-1', 'Ga:In=3:NaN', 'Ga:In=3:1e-999',
+      'Ga:In=7e-324:3e-324', 'Ga:In=9007199254740993:9007199254740992']) await invalid(id, text);
+    w.field(id, id === 'stock-definition' ? 'Ga:In=3:1' : 'Ga:In:Sn=3:1:1');
+  }
+  for (const [raw, target, stockRatios, targetRatios] of [
+    [' Ga ： In ＝ 3 ： 1 ', 'Ga：3， In：1、 Sn:1', {Ga: 3, In: 1}, {Ga: 3, In: 1, Sn: 1}],
+    [' Ga ： 03.00e2 ； In:100.0 ', 'Ga：In：Sn＝6：2：2', {Ga: 300, In: 100}, {Ga: 6, In: 2, Sn: 2}],
+    // The sum of the entered stock parts overflows a Number, but their proportions and all gram amounts are ordinary.
+    ['Ga:In=1.5e308:5e307', 'Ga:In:Sn=3e-323:1e-323:1e-323', {Ga: 1.5e308, In: 5e307}, {Ga: 3e-323, In: 1e-323, Sn: 1e-323}],
+  ]) {
+    w.field('stock-definition', raw); w.field('target-definition', target); await w.fire('form', 'submit');
+    assert.deepEqual(w.requests.at(-1), {basis: 'wt', target_mass_ratio: ratios(targetRatios), sweep: null,
+      fixed_stock: {...gaStock, components: ratios(stockRatios)}});
+    assert.equal(w.el('export').disabled, false, w.el('status').textContent); assert.match(w.el('totals').textContent, /Sn 2 g/);
+  }
+  w.toggle('manual-target', true); // Cu is supported by options, but is not in the accepted Ga/In/Sn manual target.
+  await invalid('stock-definition', 'Cu:In=3:1');
+});
+
+test('manual atomic target and outside-only policy are independent of whether stock is a formula or a mass ratio', async () => {
+  const w = bench(true);
+  w.planner.fromSample({row: 2, formula: 'test', composition: [{element: 'Nb', fraction: .6}, {element: 'Sn', fraction: .2}, {element: 'Ga', fraction: .2}]});
+  await w.planner.open(); enterStock(w, '', nb3snMass, 'unfinished:'); w.toggle('manual-target', true); w.field('stock-policy', 'outside', 'change');
+  const before = w.requests.length; await w.fire('form', 'submit'); assert.equal(w.requests.length, before); assertCleared(w);
+  w.field('stock-definition', '  Nb₃Sn '); w.server.plan = niobiumReply; await w.fire('form', 'submit');
+  const target = {basis: 'at', components: nbSnGa, sweep: null}, dose = {policy: 'outside', mass_g: nb3snMass};
+  assert.deepEqual(w.requests.at(-1), {...target, fixed_stock: {basis: 'formula', formula: 'Nb₃Sn', ...dose}});
+  assert.match(w.el('totals').textContent, /Nb3Sn.*另称纯元素：Ga 0\.69723 g/);
+  const plain = w.references.at(-1);
+  await rejectReply(w, niobiumReply, 'different stock formula', p => { p.fixed_stock.formula = 'Nb2Sn'; });
+  w.field('stock-definition', 'Nb:Sn=2.7871911:1.1871'); w.server.plan = niobiumReply; await w.fire('form', 'submit');
+  assert.deepEqual(w.requests.at(-1), {...target, fixed_stock: {basis: 'mass_ratio', components: ratios({Nb: 2.7871911, Sn: 1.1871}), ...dose}});
+  assert.deepEqual(w.references.at(-1).rows, plain.rows); assert.equal(w.el('target-definition-field').hidden, true);
+});
+
+test('neither quick target leaks hidden manual percentages, gradients, fixed element, model or imported origin', async () => {
+  const w = bench(true);
+  w.planner.fromSample({row: 42, formula: 'CuTi', composition: [{element: 'Cu', fraction: .5}, {element: 'Ti', fraction: .5}]});
+  await w.planner.open(); const before = w.requests.length; assert.match(w.el('source').textContent, /第 42 行/);
+  w.fixed('Ti', '3'); w.percent(0, ''); w.toggle('sweep', true); w.field('step', '');
+  enterStock(w, '  Nb₃Sn  ', nb3snMass, ' Nb₃SnGa ');
+  w.toggle('manual-target', true); w.field('stock-policy', 'outside', 'change'); w.toggle('manual-target', false); assertCleared(w);
+  assertQuick(w, /化学式|原子比/);
+  assert.ok(w.el('origins').hidden || w.el('source').hidden || !w.el('source').textContent.includes('第 42 行'));
+  assert.ok(w.el('source-detail').hidden || !w.el('source-detail').textContent.includes('superconductors.csv'));
+  w.server.plan = niobiumReply; await w.planner.open(); assert.equal(w.requests.length, before);
+  await w.fire('form', 'submit');
+  assert.deepEqual(w.requests.slice(before), [{basis: 'at', target_formula: 'Nb₃SnGa', sweep: null,
+    fixed_stock: {basis: 'formula', formula: 'Nb₃Sn', mass_g: nb3snMass, policy: 'minimum'}}]);
+  assert.match(w.el('totals').textContent, /Ga 0\.69723 g/);
+  w.fire('export'); const {plan, offsets} = w.exports.at(-1); assert.deepEqual(offsets, [0]);
+  assert.equal(plan.target_formula, 'Nb3SnGa'); assert.deepEqual(plan.rows[0].components.map(c => c.at_pct), [60, 20, 20]);
+  w.field('stock-definition', 'Ga:3, In:1'); w.field('stock-mass', '8'); w.field('target-definition', 'Ga:In:Sn=60:20:20');
+  assertQuick(w, /质量比/); assertCleared(w); assert.equal(w.requests.length, before + 1);
+  w.server.plan = stockReply; await w.fire('form', 'submit'); assert.deepEqual(w.requests.at(-1), gaExample); w.fire('export');
+  assert.equal(w.exports.length, 2);
+  for (const {source, csv} of w.exports) { assert.equal(source, null); assert.doesNotMatch(csv, /superconductors\.csv|alloy_prediction\.csv/); }
+});
+
+test('mixed definitions choose the target basis independently of the stock; normalized grouped formulas retain their identity', async () => {
+  const w = bench(true); await w.planner.open(); const before = w.requests.length;
+  const stockRatio = {Nb: 2.7871911, Sn: 1.1871}, targetRatio = {...stockRatio, Ga: .69723}, dose = {mass_g: nb3snMass, policy: 'minimum'};
+  enterStock(w, ' （Nb₃Sn）₂ ', nb3snMass, 'Nb：2.7871911、Sn：1.1871，Ga：.69723');
+  w.server.plan = q => niobiumReply(q, {stockFormula: '(Nb3Sn)2'}); await w.fire('form', 'submit');
+  assert.deepEqual(w.requests.at(-1), {basis: 'wt', target_mass_ratio: ratios(targetRatio), sweep: null,
+    fixed_stock: {basis: 'formula', formula: '（Nb₃Sn）₂', ...dose}});
+  assert.equal(w.el('export').disabled, false, w.el('status').textContent); const first = w.references.at(-1);
+  w.field('stock-definition', 'Nb:Sn=2.7871911:1.1871'); w.field('target-definition', '  （Nb₃Sn）₂Ga₂ ');
+  w.server.plan = q => niobiumReply(q, {targetFormula: '(Nb3Sn)2Ga2'}); await w.fire('form', 'submit');
+  assert.deepEqual(w.requests.at(-1), {basis: 'at', target_formula: '（Nb₃Sn）₂Ga₂', sweep: null,
+    fixed_stock: {basis: 'mass_ratio', components: ratios(stockRatio), ...dose}});
+  assert.equal(w.requests.length, before + 2); const second = w.references.at(-1);
+  assert.equal('target_formula' in first, false); assert.equal('target_mass_ratio' in second, false); assert.deepEqual(second.rows, first.rows);
+  assert.doesNotMatch(w.el('summary').textContent, /undefined|NaN/); assert.match(w.el('totals').textContent, /Ga 0\.69723 g/);
+});
+
+for (const [name, raw, fixed_stock, target, respond] of [
+  ['formula', '  Nb₃Sn ', {basis: 'formula', formula: 'Nb₃Sn', mass_g: nb3snMass, policy: 'minimum'},
+    {basis: 'at', target_formula: 'Nb₃Sn'}, q => niobiumReply(q, {addGa: false})],
+  ['ratio', 'Ga：3， In:1', gaStock, {basis: 'wt', target_mass_ratio: ratios({Ga: 3, In: 1})},
+    q => stockReply(q, {components: gaInWt, feeds: [[0, [0, 0]]]})],
+]) test(`blank ${name} target mirrors the stock exactly: no additions; a measured sheet stays locked and exportable`, async () => {
+  const w = bench(true); await w.planner.open(); const before = w.requests.length;
+  enterStock(w, raw, fixed_stock.mass_g, '   '); w.server.plan = respond; await w.fire('form', 'submit');
+  assert.deepEqual(w.requests.slice(before), [{...target, fixed_stock, sweep: null}]); assert.match(w.el('totals').textContent, /无需另称纯元素/);
+  // Within mass-sum tolerance, but not a legitimate addition to a stock-only specimen.
+  await rejectReply(w, respond, 'invented trace addition', p => { p.rows[0].components[0].add_g = 1e-16; });
+  w.server.plan = respond; await w.fire('form', 'submit'); const plain = w.references.at(-1), n = w.requests.length;
+  assert.equal(plain.rows[0].sample_mass_g, fixed_stock.mass_g); assert.ok(plain.rows[0].components.every(c => c.add_g === 0));
+  w.actual('stock-mass', String(fixed_stock.mass_g - .01)); for (const e of plain.elements) w.actual(`mass-${e}`, '0');
+  w.actual('experiment', `${name}-only`); w.saveReview(); assert.equal(w.el('editor-fields').disabled, true);
+  w.toggle('manual-target', true); assert.equal(w.el('manual-target').checked, false); // Cancel a late checkbox change as well.
+  await w.fire('form', 'submit'); w.fire('unlock');
+  assert.equal(w.requests.length, n); assert.equal(w.el('editor-fields').disabled, true); assert.equal(w.references.at(-1), plain);
+  w.fire('export'); assert.match(w.exports.at(-1).csv, new RegExp(`"${name}-only"`));
+});
+
+test('an explicitly rescaled target in a different element order still describes the unchanged stock', async () => {
+  const w = bench(true); await w.planner.open(); enterStock(w, 'Ga:In=3:1', 8, 'In:Ga=2:6');
+  const respond = q => stockReply(q, {components: [gaInWt[1], gaInWt[0]], feeds: [[0, [0, 0]]]});
+  w.server.plan = respond; await w.fire('form', 'submit');
+  assert.deepEqual(w.requests.at(-1), {basis: 'wt', fixed_stock: gaStock, target_mass_ratio: ratios({In: 2, Ga: 6}), sweep: null});
+  assert.match(w.el('totals').textContent, /无需另称纯元素/);
+  await rejectReply(w, respond, 'proportional definitions cannot require extra In', p => { p.rows[0].components[0].add_g = 1e-16; });
+});
+
+test('a real ratio difference smaller than one ulp of the total still permits the declared trace addition', async () => {
+  const w = bench(true); await w.planner.open();
+  enterStock(w, 'Ga:In=1.5e308:5e307', 8, 'In:Ga=2.0000000000000004:6');
+  w.server.plan = q => stockReply(q, {components: [gaInWt[1], gaInWt[0]], feeds: [[0, [4e-16, 0]]]});
+  await w.fire('form', 'submit');
+  assert.equal(w.el('export').disabled, false, w.el('status').textContent);
+  assert.match(w.el('totals').textContent, /In 4e-16 g/);
+});
+
+test('mismatched, ambiguous, missing and late formula replies cannot produce a sheet or overwrite a percent draft', async () => {
+  const w = bench(true); await w.planner.open(); w.percent(0, '63'); w.percent(1, '37'); w.field('step', '4');
+  enterStock(w, ' Nb₃Sn ', nb3snMass, 'Nb₃SnGa');
+  for (const [label, damage] of Object.entries({
+    'wrong target': p => { p.target_formula = 'Nb3Sn'; }, 'missing target': p => { delete p.target_formula; },
+    'unexpected mass-ratio target': p => { p.target_mass_ratio = ratios({Nb: 3, Sn: 1, Ga: 1}); },
+    'ambiguous stock': p => { p.fixed_stock.components = ratios({Nb: 3, Sn: 1}); },
+    'wrong raw formula': p => { p.fixed_stock.formula = 'Nb2Sn'; },
+  })) await rejectReply(w, niobiumReply, label, damage);
+  let finish; w.server.plan = q => new Promise(resolve => { finish = () => resolve(niobiumReply(q)); });
+  const pending = w.fire('form', 'submit'); w.field('target-definition', 'Nb₃Sn'); finish(); await pending; assertCleared(w);
+  const before = w.requests.length; w.toggle('manual-target', true); assert.equal(w.requests.length, before);
+  assert.equal(w.el('sweep').checked, true); assert.equal(w.el('step').value, '4');
+  w.server.plan = reply; await w.field('basis', 'at', 'change'); // No accepted quick row: keep the old values and units.
+  assert.deepEqual(w.requests.at(-1), {basis: 'wt', sample_mass_g: 1, components: [{element: 'Ga', percent: 63}, {element: 'In', percent: 37}], sweep: null});
+});
+
+for (const [basis, raw, mass, target, respond, expected] of [
+  ['at', 'Nb:Sn=2.7871911:1.1871', nb3snMass, 'Nb₃SnGa', niobiumReply, nbSnGa],
+  ['wt', 'Ga:3，In:1', 8, 'Ga:In:Sn=3:1:1', stockReply, gaInSnWt],
+]) test(`manual toggle seeds accepted ${basis}% (not typed ratios) once, then preserves deliberately edited targets and gradients`, async () => {
+  const w = bench(true); await w.planner.open(); assert.equal(w.el('sweep').checked, true);
+  enterStock(w, raw, mass, target); w.server.plan = respond; await w.fire('form', 'submit'); assert.equal(w.el('export').disabled, false);
+  const quick = w.requests.at(-1), before = w.requests.length; w.toggle('manual-target', true); assertCleared(w); assert.equal(w.requests.length, before);
+  for (const id of ['target-fields', 'basis-field', 'stock-policy-field']) assert.equal(w.el(id).hidden, false, id);
+  assert.equal(w.el('target-definition-field').hidden, true); assert.equal(w.el('target-definition').disabled, true);
+  assert.equal(w.el('basis').value, basis); assert.equal(w.el('sweep').checked, false);
+  const other = basis === 'at' ? 'wt' : 'at'; w.server.plan = reply; await w.field('basis', other, 'change');
+  assert.deepEqual(w.requests.at(-1), {basis, components: expected, sample_mass_g: 1, sweep: null});
+  w.percent(0, '50'); w.percent(1, '30'); w.percent(2, '20'); w.toggle('sweep', true); w.field('step', '5'); w.field('stock-policy', 'outside', 'change');
+  w.toggle('manual-target', false); w.server.plan = respond; await w.fire('form', 'submit'); assert.deepEqual(w.requests.at(-1), quick);
+  assert.equal(w.el('export').disabled, false); w.toggle('manual-target', true);
+  assert.equal(w.el('basis').value, other); assert.equal(w.el('stock-policy').value, 'outside');
+  assert.equal(w.el('sweep').checked, true); assert.equal(w.el('step').value, '5');
+  w.server.plan = reply; await w.field('basis', basis, 'change');
+  assert.deepEqual(w.requests.at(-1), {basis: other, sample_mass_g: 1, sweep: null,
+    components: expected.map(({element}, i) => ({element, percent: [50, 30, 20][i]}))});
+});
+
+test('manual stock sweeps count the fixed material per specimen, distinguish infeasible skips and preserve original sample codes', async () => {
+  const w = bench(true); await loadStockExample(w); w.toggle('manual-target', true); w.toggle('sweep', true);
+  w.field('vary', 'In', 'change'); w.field('balance', 'Ga', 'change');
+  w.field('step', '20'); w.field('each-side', '2'); // -2 is out of range; -1 has no In.
+  w.server.plan = q => stockReply(q, {skippedMass: 1, feeds: [[0, [0, 0, 2]], [1, [0, 4, 3]], [2, [0, 16, 6]]]});
+  await w.fire('form', 'submit'); const plain = w.requests.at(-1); w.pick(0, false);
+  assert.deepEqual(plain, {basis: 'wt', components: gaInSnWt, fixed_stock: gaStock, sweep: {vary: 'In', balance: 'Ga', step: 20, each_side: 2}});
+  assert.match(w.el('skipped').textContent, /跳过 2 份.*1 份超出比例范围.*1 份无法按固定(?:原料|母体)/);
+  assert.equal(w.el('selection').textContent, '已选 2 / 3 份 · 共 45 g');
+  assert.match(w.el('totals').textContent, /共 16 g（2 份 × 8 g） · 另称纯元素：In 20 g · Sn 9 g$/);
+  assert.equal(w.el('table').innerHTML.match(/称(?:原料|母体)：8 g（一次）/g).length, 3);
+  await w.fire('predict'); assert.deepEqual(w.requests.at(-1), {...plain, model_key: 'A'});
+  assert.match(w.el('table').innerHTML, /S03<small>In \+40 点.*ΔTc：\+4 K/s); w.fire('export');
+  assert.deepEqual(w.exports.at(-1).offsets, [1, 2]); assert.match(w.exports.at(-1).csv, /"S03"/); assert.doesNotMatch(w.exports.at(-1).csv, /"S01"/);
+  w.actual('stock-mass', '7.9'); const prediction = w.references.at(-1); w.toggle('manual-target', false);
+  assert.equal(w.el('editor-fields').disabled, true); assert.equal(w.el('manual-target').checked, true);
+  assert.equal(w.el('review-stock-mass').value, '7.9'); assert.equal(w.references.at(-1), prediction); w.fire('review-reset');
+  w.field('stock-policy', 'outside', 'change'); assertCleared(w);
+  w.server.plan = q => stockReply(q, {skippedMass: 3}); await w.fire('form', 'submit');
+  assert.deepEqual(w.requests.at(-1), {...plain, fixed_stock: {...gaStock, policy: 'outside'}});
+  assert.match(w.el('skipped').textContent, /跳过 4 份.*1 份超出比例范围.*3 份无法按固定(?:原料|母体)/);
+  w.server.plan = () => { throw Error('基准配方与固定原料内的元素比例不匹配'); };
+  w.percent(0, '50'); w.percent(1, '30'); await w.fire('form', 'submit');
+  assert.match(w.el('status').textContent, /基准配方.*不匹配/); assertCleared(w);
+});
+
+test('quick ratio replies must echo the exclusive target, its actual normalized weights, the stock and physical mass balance', async () => {
+  const w = bench(true); await loadStockExample(w);
+  for (const [label, damage] of Object.entries({
+    'missing stock echo': p => { delete p.fixed_stock; }, 'missing target echo': p => { delete p.target_mass_ratio; },
+    'unexpected formula target': p => { p.target_formula = 'Ga3InSn'; }, 'wrong target basis': p => { p.basis = 'at'; },
+    'wrong target ratio': p => { p.target_mass_ratio[1].ratio = 21; }, 'duplicate target': p => { p.target_mass_ratio[0].element = 'Sn'; },
+    'missing target element': p => { p.target_mass_ratio.pop(); }, 'invalid target ratio': p => { p.target_mass_ratio[0].ratio = Infinity; },
+    // Fully balanced and minimum, but for the wrong Sn target. Checking echoes alone would accept it.
+    'off-target row': (p, q) => Object.assign(p, stockReply(q, {feeds: [[0, [0, 0, 1]]]})),
+    'wrong policy': p => { p.fixed_stock.policy = 'outside'; },
+    'ambiguous stock': p => { p.fixed_stock.formula = 'GaIn'; }, 'wrong stock basis': p => { p.fixed_stock.basis = 'at'; },
+    'wrong mass': p => { p.fixed_stock.mass_g = 4; }, 'unexpected total': p => { p.sample_mass_g = 10; },
+    'wrong stock ratio': p => { p.fixed_stock.components[0].ratio = 4; }, 'extra stock element': p => { p.fixed_stock.wt_fractions.Xx = .1; },
+    'wrong makeup': p => { p.fixed_stock.wt_fractions = {Ga: .5, In: .5}; },
+    'nonfinite addition': p => { p.rows[0].components[1].add_g = Infinity; }, 'missing addition': p => { delete p.rows[0].components[1].add_g; },
+    'negative addition': p => { p.rows[0].components[1].add_g = -1; }, 'wrong stock allocation': p => { p.rows[0].components[0].stock_g--; },
+    'nonconserving addition': p => { p.rows[0].components[2].add_g++; }, 'missing atomic weight': p => { delete p.molar_masses_g_mol.Ga; },
+    'invalid converted percentages': p => { p.rows[0].components.forEach(c => { c.at_pct = c.wt_pct; }); },
+    'nonminimum yet balanced': p => { const r = p.rows[0]; r.sample_mass_g *= 2; r.components.forEach(c => { c.mass_g *= 2; c.add_g = c.mass_g - c.stock_g; }); },
+  })) await rejectReply(w, stockReply, label, damage);
+});
+
+test('manual replies reject quick-only metadata, additions forbidden by policy, wrong skip attribution and omitted feasible rows', async () => {
+  const w = bench(true); await loadStockExample(w); w.toggle('manual-target', true); w.field('stock-policy', 'outside', 'change');
+  await w.fire('form', 'submit'); assert.equal(w.el('export').disabled, false);
+  const reject = (label, damage) => rejectReply(w, stockReply, label, damage);
+  await reject('unexpected mass-ratio target', p => { p.target_mass_ratio = ratios({Ga: 3, In: 1, Sn: 1}); });
+  await reject('unexpected formula target', p => { p.target_formula = 'Ga3InSn'; });
+  await reject('pure addition inside an outside-only stock', p => { p.rows[0].components[0].add_g = 1e-16; });
+  w.toggle('sweep', true); w.field('vary', 'In', 'change'); w.field('balance', 'Ga', 'change'); w.field('step', '2'); w.field('each-side', '1');
+  // Both +/-2 are in range but violate outside-only proportions.
+  await reject('incorrect skip attribution', p => { p.skipped_mass = 1; });
+  w.field('stock-policy', 'minimum', 'change'); await reject('skipping feasible offsets', p => { p.skipped_mass = 2; });
+});
+
+test('stock keeps a representable decimal trace addition even when the input percentage has only a few binary64 quanta', async () => {
+  const w = bench(true); await loadStockExample(w); w.toggle('manual-target', true); w.field('stock-mass', '1000');
+  w.percent(0, '75'); w.percent(1, '25'); w.percent(2, '3e-322');
+  const trace = q => {
+    const p = stockReply(q, {feeds: [[0, [0, 0, 3e-321]]]});
+    // Service target percentages are derived from the input; Decimal(3e-322) * 1000 / 100 is 3e-321 g.
+    Object.assign(p.rows[0].components[2], {wt_pct: 3e-322, at_pct: 2e-322}); return p;
+  };
+  w.server.plan = trace; await w.fire('form', 'submit'); assert.match(w.el('totals').textContent, /Sn 3e-321 g/);
+  w.server.plan = q => { const p = trace(q); Object.assign(p.rows[0].components[2], {mass_g: 0, add_g: 0}); return p; };
+  await w.fire('form', 'submit'); assertCleared(w);
+});
+
+test('prediction cannot replace frozen ratios, stock fractions or pure additions even by a sub-tolerance difference', async () => {
+  const w = bench(true); await loadStockExample(w); const plain = w.references.at(-1);
+  await w.fire('predict'); w.fire('export'); const predicted = w.exports.at(-1).plan;
+  assert.equal(predicted.model.key, 'A'); assert.deepEqual(predicted.rows[0].components, plain.rows[0].components);
+  for (const damage of [p => { p.rows[0].components[2].add_g += 3e-15; }, p => { p.rows[0].components[0].stock_g -= 3e-15; },
+    p => { p.fixed_stock.components[0].ratio += 1e-15; }, p => { p.target_mass_ratio[0].ratio += 1e-13; },
+    p => { p.fixed_stock.wt_fractions.Ga += 1e-15; p.fixed_stock.wt_fractions.In -= 1e-15; }]) {
+    w.server.plan = q => { const p = stockReply(q); damage(p); return p; };
+    await w.fire('predict'); assert.deepEqual(w.requests.at(-1), {...gaExample, model_key: 'A'});
+    assert.match(w.el('prediction-status').textContent, /保留无预测/);
+    assert.equal(w.references.at(-1), plain); w.fire('export'); assert.equal(w.exports.at(-1).plan, plain);
+  }
+});
+
+test('stock edits cancel stale quick predictions and manual conversions; a target unit conversion never validates or submits the stock', async () => {
+  const w = bench(true); await loadStockExample(w); let finish;
+  w.server.plan = q => new Promise(resolve => { finish = () => resolve(stockReply(q)); });
+  const prediction = w.fire('predict'); w.field('target-definition', 'Ga:3, In:1, Sn:1'); assertCleared(w);
+  w.server.plan = stockReply; await w.fire('form', 'submit'); const newer = w.references.at(-1);
+  finish(); await prediction; assert.equal(w.references.at(-1), newer); assert.equal(newer.model, null);
+  assert.equal(w.el('prediction-status').textContent, ''); w.toggle('manual-target', true);
+  w.field('stock-policy', 'outside', 'change'); w.field('stock-mass', ''); w.field('stock-definition', 'Ga:In=');
+  w.server.plan = q => new Promise(resolve => { finish = () => resolve(reply(q)); });
+  const conversion = w.field('basis', 'at', 'change'); w.field('stock-definition', 'Nb:Sn='); finish(); await conversion;
+  assertCleared(w); assert.equal(w.el('basis').value, 'wt');
+  const row = newer.rows[0];
+  w.server.plan = q => { const p = reply(q); p.rows[0].components.forEach((c, i) => { c.at_pct = row.components[i].at_pct; }); return p; };
+  await w.field('basis', 'at', 'change'); assert.deepEqual(w.requests.at(-1), {basis: 'wt', components: gaInSnWt, sample_mass_g: 1, sweep: null});
+  assert.equal(w.el('basis').value, 'at'); assert.equal(w.el('stock-mass').value, ''); assert.equal(w.el('stock-policy').value, 'outside');
+  assert.equal(w.el('stock-definition').value, 'Nb:Sn='); assert.equal(w.el('target-definition').value, 'Ga:3, In:1, Sn:1');
+  w.field('stock-definition', 'Ga:In=3:1'); w.field('stock-mass', '8'); w.server.plan = stockReply; await w.fire('form', 'submit');
+  assert.deepEqual(w.requests.at(-1), {basis: 'at', components: row.components.map(c => ({element: c.element, percent: c.at_pct})),
+    fixed_stock: {...gaStock, policy: 'outside'}, sweep: null});
+  assert.deepEqual(w.references.at(-1).rows[0].components, row.components);
+});
+
+test('refresh dropping only hidden draft elements keeps the quick sheet, and reopening manual keeps its own policy', async () => {
+  const w = bench(true); await w.planner.open(); // The untouched manual target is Ga/In.
+  enterStock(w, 'Nb₃Sn', nb3snMass); w.toggle('manual-target', true); w.field('stock-policy', 'outside', 'change'); w.toggle('manual-target', false);
+  w.server.plan = q => niobiumReply(q, {addGa: false}); await w.fire('form', 'submit');
+  const quick = w.references.at(-1), n = w.requests.length;
+  assert.deepEqual(quick.elements, ['Nb', 'Sn']); assert.equal(w.requests.at(-1).fixed_stock.policy, 'minimum');
+  w.server.options = () => ({...options(), elements: ['Nb', 'Sn']}); await w.planner.open();
+  assert.equal(w.requests.length, n); assert.equal(w.references.at(-1), quick); w.fire('export'); assert.equal(w.exports.at(-1).plan, quick);
+  w.toggle('manual-target', true); assert.equal(w.el('stock-policy').value, 'outside'); await w.fire('form', 'submit');
+  assert.deepEqual(w.requests.at(-1), {basis: 'at', components: [{element: 'Nb', percent: 75}, {element: 'Sn', percent: 25}], sweep: null,
+    fixed_stock: {basis: 'formula', formula: 'Nb₃Sn', policy: 'outside', mass_g: nb3snMass}});
+  assert.equal(w.el('export').disabled, false);
 });
 
 test('option retry tolerates an out-of-order refresh without overwriting in-progress inputs or starting a model', async () => {

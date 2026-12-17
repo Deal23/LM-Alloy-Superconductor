@@ -175,7 +175,7 @@ function closeHelp(except = null) {
   $$('.help-popover[open]').forEach(d => { if (d !== except) d.open = false; });
 }
 
-function switchTab(name) {
+function switchTab(name, initial = false) {
   if (!$(`section-${name}`)) name = 'dashboard';
   const changed = state.currentTab !== name;
   if (changed) closeHelp();
@@ -203,11 +203,11 @@ function switchTab(name) {
     $('page-title').focus({preventScroll: true});
   }
 
-  // Refresh data when entering certain tabs
-  if (name === 'data') loadDatasets();
+  // Refresh on tab entry. Initialization already fetches datasets and model status once.
+  if (name === 'data' && !initial) loadDatasets();
   if (name === 'explore') SampleAtlas.open();
   if (name === 'recipes') RecipePlanner.open();
-  if (name === 'dashboard') refreshStatus();
+  if (name === 'dashboard' && !initial) refreshStatus();
   if (name === 'models') loadModels();
   if (name === 'visualization') { populateAnalysisDatasets(); loadDatasetAnalysis(); renderAnalysisBatch(); }
 }
@@ -328,8 +328,10 @@ function syncModelSelects() {
 async function refreshAllModelSelects() {
   try {
     const { options } = await fetchJson(API.options);
+    // Keep the previous ET default selected without loading an estimator just to display a menu.
+    const selected = state.model?.key || (options.some(m => m.key === 'ET_web') ? 'ET_web' : 'ET');
     await Promise.all(['select-model', 'predict-model', 'batch-model', 'workflow-model', 'phase-model']
-      .map(id => loadModelOptions(id, state.model?.key, options)));
+      .map(id => loadModelOptions(id, selected, options)));
     $('btn-load-model').disabled = !options.length;
     $('model-notice').hidden = $('batch-model-empty').hidden = Boolean(options.length);
     for (const id of ['btn-predict', 'btn-batch-predict']) {
@@ -931,16 +933,15 @@ function downloadAnalysisChart(id) {
 let analysisRequest = 0;
 async function loadDatasetAnalysis() {
   invalidateDatasetPlots();
-  const id = $('analysis-dataset').value || 'builtin';
-  const threshold = $('analysis-threshold').value;
-  if (threshold === '' || !Number.isFinite(Number(threshold)) || Number(threshold) < 0) return toast('请输入非负 Tc 阈值', 'error');
-  const request = ++analysisRequest;
+  const request = analysisRequest, id = $('analysis-dataset').value || 'builtin';
+  const threshold = $('analysis-threshold').valueAsNumber;
+  if (!Number.isFinite(threshold) || threshold < 0) return toast('请输入非负 Tc 阈值', 'error');
   $('analysis-status').textContent = '正在分析数据集…';
-  ['analysis-tc', 'analysis-elements', 'analysis-components'].forEach(id => { delete analysisCharts[id]; const button = document.querySelector(`.analysis-download[data-chart="${id}"]`); if (button) button.disabled = true; });
   try {
     const data = await fetchJson(`/api/dataset/${encodeURIComponent(id)}/analysis?threshold=${encodeURIComponent(threshold)}`, { timeout: 120000 });
     if (request !== analysisRequest) return;
-    $('analysis-status').textContent = data.count ? `${data.name} · ${data.count} 条记录 · Tc ${formatMetric(data.min, 2)}–${formatMetric(data.max, 2)} K · 平均 ${formatMetric(data.mean, 2)} K` : `${data.name} · 没有符合阈值的记录。`;
+    const selection = `${data.name} · Tc ≥ ${threshold} K`;
+    $('analysis-status').textContent = data.count ? `${selection} · ${data.count} 条记录 · Tc ${formatMetric(data.min, 2)}–${formatMetric(data.max, 2)} K · 平均 ${formatMetric(data.mean, 2)} K` : `${selection} · 没有符合阈值的记录。`;
     renderAnalysisBars('analysis-tc', data.histogram);
     renderAnalysisBars('analysis-elements', data.elements);
     renderAnalysisBars('analysis-components', data.components);
@@ -1321,6 +1322,13 @@ const vizCache = {};
 const vizInFlight = new Set();
 let vizGeneratingAll = false;
 function invalidateDatasetPlots() {
+  ++analysisRequest; // Don't let an old reply re-enable downloads after an input edit.
+  for (const id of ['analysis-tc', 'analysis-elements', 'analysis-components']) {
+    delete analysisCharts[id];
+    $(id).textContent = '';
+    document.querySelector(`.analysis-download[data-chart="${id}"]`).disabled = true;
+  }
+  $('analysis-status').textContent = '条件已更改，请点「更新分析」。';
   vizOrder.forEach(plotId => {
     delete vizCache[plotId];
     const card = document.querySelector(`.plot-card[data-plot="${plotId}"]`);
@@ -1347,7 +1355,7 @@ const vizNames = {
 function getVizParams() {
   return {
     model_type: $('viz-model')?.value || 'ET',
-    tc_threshold: Number($('analysis-threshold')?.value),
+    tc_threshold: $('analysis-threshold').valueAsNumber,
     dataset_id: $('analysis-dataset').value || 'builtin',
     dpi: Number($('viz-dpi')?.value),
     elements: $('viz-elements').value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean),
@@ -1558,7 +1566,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (typeof RecipeReference !== 'undefined') RecipeReference.init();
   if (typeof RecipePlanner !== 'undefined') RecipePlanner.init();
   if (typeof TransitionView !== 'undefined') TransitionView.init();
-  switchTab(window.location.hash.slice(1) || 'dashboard');
+  switchTab(window.location.hash.slice(1) || 'dashboard', true);
   loadDatasets();
   loadResourceInfo();
   initUpload();
