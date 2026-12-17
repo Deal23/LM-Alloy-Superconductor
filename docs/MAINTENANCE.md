@@ -12,6 +12,8 @@
 
 `lmsc` 启动 Web 工作台；`python -m lmsc` 是在研项目的研究工具。行为变化补测试，命令变化改对应 README。
 
+如需在本地**不监听端口**地验收 Web，运行 `python -B -m pytest -q --ignore=tests/test_run_cli.py` 和 `node --test`。启动器的端口测试留给 CI；Web 的 Python 和 JavaScript 套件都会在推送及 PR 时运行。
+
 ## 数据与模型
 
 - 改冻结表：记录来源、单位、特征顺序和目标列；同步[数据校验清单](../LM-based-SC/data/assets.json)与 [Web 内置副本](../WEB-APP/data/README.md)。
