@@ -3,7 +3,7 @@
 | 目录 | 内容 |
 | --- | --- |
 | `source/` | MDR 原始导出及人工整理的 `mdr.csv` |
-| `processed/` | 清洗数据、转换前数据及重复记录 |
+| `processed/` | 清洗快照 `mdr_clean.csv` 与重复记录 `mdr_duplicated.csv`；转换前数据见 `source/mdr.csv` |
 | `augmented/` | 历史重复采样与 SMOTE 数据快照 |
 | `inputs/` | 合金元素表及预测输入示例 |
 | `non-superconductors/` | 文献衍生的候选非超导体及化学式列表 |

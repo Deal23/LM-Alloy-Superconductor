@@ -1,6 +1,6 @@
 # 测试
 
-在仓库根目录运行：
+在子项目目录 `JMaterSci_2025_60/`（而不是仓库根目录）运行：
 
 ```bash
 python -m unittest discover -s tests -v

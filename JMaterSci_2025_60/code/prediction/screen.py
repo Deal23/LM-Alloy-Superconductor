@@ -52,6 +52,8 @@ def main():
         elements = table.loc[table["type"] == "Metal", "Element"].tolist()
     if len(set(elements)) != len(elements):
         p.error("Duplicate elements")
+    if args.mode == "alloys" and args.components > len(elements):
+        p.error(f"--components {args.components} requires at least {args.components} elements; got {len(elements)}")
     model, columns = load_model(args.model, args.model_dir)
     if set(elements) - set(columns):
         p.error(f"Unknown model elements: {sorted(set(elements) - set(columns))}")

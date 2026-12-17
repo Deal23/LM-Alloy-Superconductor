@@ -7,14 +7,19 @@ Chen Hua, Jing Liu. *Journal of Materials Science* **60**, 11857–11877 (2025).
 
 ## 快速开始
 
+从仓库根目录进入本项目；若已有所需的 Python 环境，可跳过两条 Conda 命令。
+
 ```bash
+cd JMaterSci_2025_60
 conda env create -f docs/environment/environment.yml
 conda activate lm-alloy-superconductor
 python -m unittest discover -s tests -v
-python code/visualization/plot_results.py
+python code/visualization/plot_results.py --kind tuning
 ```
 
-绘图使用已保存的结果。其他操作见[脚本说明](code/README.md)、[工作流索引](docs/workflow.md)和[复现指南](docs/reproducibility.md)。
+最后一条命令只读取历史 ET/RF 调参表，生成 `paper/figures/generated/model_tune_history.png`，不重新搜索或训练。批量预测和新筛选需要[本地模型及配套特征顺序](data/models/README.md)，仓库不分发历史权重。
+
+其他操作见[脚本说明](code/README.md)、[工作流索引](docs/workflow.md)和[复现指南](docs/reproducibility.md)。
 
 ## 项目结构
 

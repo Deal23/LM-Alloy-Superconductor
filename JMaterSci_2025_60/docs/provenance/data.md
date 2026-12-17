@@ -16,8 +16,8 @@ verification of the publication or a regeneration of the paper's results.
 The original MDR export remains unchanged. Historical prediction tables retain
 75 K, and the `od2`/`od5` augmentation snapshots contain 60 K for this formula;
 these snapshots and trained models were not regenerated and must not be treated
-as results obtained from the corrected dataset. Earlier file versions remain in
-Git history at commit `82898a6`.
+as results obtained from the corrected dataset. `82898a6` in the manifest identifies
+the earlier source snapshot, not a commit supplied with this release.
 
 ## Sources
 
@@ -56,7 +56,7 @@ augmented/mdr_clean_{od,os}{2,5}.csv
 The original cleaning notes contain arithmetic/count inconsistencies. Counts in
 this document are measured from files, not inferred from those handwritten notes.
 The upstream manual selection cannot be reconstructed by `prepare_data.py` alone.
-The current working tables include the correction described above; historical snapshots remain available in Git.
+The current working tables include the correction described above; historical prediction and augmentation tables are distributed unchanged.
 
 A smoke rebuild has the same 20,995 rows but differs in 101 formula strings and
 up to 0.0005 K from the frozen table. Examples include manual Cu-subscript edits

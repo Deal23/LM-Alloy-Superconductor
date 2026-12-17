@@ -6,12 +6,13 @@ correspondence are not added to the repository.
 
 ## Supplementary CSVs
 
-All **15 submitted supplementary CSVs** were compared with the
-existing frozen repository tables using parsed CSV records. Every file matches;
-line-ending differences do not change the records. No duplicate CSV copies were
-added. [supplementary_inventory.csv](supplementary_inventory.csv) records file
-numbers, current repository paths, row counts, submitted-file hashes and the
-original Word document's figure/table descriptions.
+[supplementary_inventory.csv](supplementary_inventory.csv) records the comparison
+of 15 submitted CSVs **before the Tc correction**. Files 2–15 still match the
+archived tables apart from line endings. For file 1 (`data/processed/mdr_clean.csv`),
+`Ca3Ir3.64Co0.36Sn13` was 75 K in the submission and is 7.5 K in this release.
+The `equal CSV records` label and `submitted_sha256` refer to the original comparison;
+use [artifact_manifest.csv](artifact_manifest.csv) for the distributed files' hashes.
+See the [correction record](data.md#tc-correction-ca3ir364co036sn13).
 
 `Supplementary information.docx` contains one 15-file index table and two embedded
 images. Images are preserved without re-rendering:

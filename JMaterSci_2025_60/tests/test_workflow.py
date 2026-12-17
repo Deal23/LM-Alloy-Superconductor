@@ -1,6 +1,8 @@
 import csv
 import hashlib
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -62,6 +64,30 @@ class WorkflowTests(unittest.TestCase):
             for row in csv.DictReader(handle):
                 with self.subTest(path=row["path"]):
                     self.assertEqual(hashlib.sha256((ROOT / row["path"]).read_bytes()).hexdigest(), row["sha256"])
+
+    def test_supplementary_csvs_against_submitted_hashes(self):
+        with (ROOT / "docs/provenance/supplementary_inventory.csv").open() as handle:
+            for row in csv.DictReader(handle):
+                with self.subTest(path=row["repository_path"]):
+                    data = (ROOT / row["repository_path"]).read_bytes().replace(b"\r\n", b"\n")
+                    if row["number"] == "1":
+                        # Undo the documented Tc correction in memory only.
+                        corrected = b"Ca3Ir3.64Co0.36Sn13,7.500\n"
+                        self.assertEqual(data.count(corrected), 1)
+                        data = data.replace(corrected, b"Ca3Ir3.64Co0.36Sn13,75.000\n")
+                    hashes = {hashlib.sha256(b).hexdigest() for b in (data, data.replace(b"\n", b"\r\n"))}
+                    self.assertIn(row["submitted_sha256"], hashes)
+
+    def test_alloy_screen_rejects_too_few_elements(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "screening.csv"
+            output.write_text("previous result\n")
+            result = subprocess.run([sys.executable, str(ROOT / "code/prediction/screen.py"),
+                                     "--mode", "alloys", "--elements", "Ga", "--model-dir", directory,
+                                     "--output", str(output)], text=True, capture_output=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("--components 2 requires at least 2 elements", result.stderr)
+            self.assertEqual(output.read_text(), "previous result\n")
 
     def test_data_rows(self):
         with (ROOT / "data/processed/mdr_clean.csv").open() as handle:

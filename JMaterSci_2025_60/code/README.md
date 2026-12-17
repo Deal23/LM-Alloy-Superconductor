@@ -1,6 +1,6 @@
 # Python 脚本
 
-在项目根目录运行 `python code/<分类>/<脚本名>.py --help` 查看参数。
+在 `JMaterSci_2025_60/` 下可用 `--help` 查看数据、建模、预测和辅助绘图入口的参数，例如 `python code/prediction/screen.py --help`。`paper_plots/` 下的历史脚本不解析 `--help`，传入它仍会执行绘图、写文件或训练。
 
 | 脚本 | 用途 |
 | --- | --- |

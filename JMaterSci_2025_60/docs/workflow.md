@@ -34,7 +34,7 @@ data/models/ + 元素及采样设置 ───── screen.py ─────�
 | `code/visualization/plot_results.py` | 已保存的 `data/processed/`、`data/research/` 中的历史数据 | `paper/figures/generated/` | 重绘辅助图，不读取 `data/generated/` 作为默认数据源 |
 | `code/paper_plots/data_plot.py` | MDR 清洗快照、历史筛选/预测表，以及代码中保留的实验数据 | `paper/figures/<研究主题>/` | 由原 Notebook 绘图单元适配；详见下表 |
 | `code/paper_plots/gain_sn_plot.py` | `data/research/ga_in_sn/ga_in_sn_rf.csv` | `paper/figures/ga_in_sn/fig4d_1.png` | Ga-In-Sn 三元图 |
-| `code/paper_plots/model_comparison.py` | `data/processed/mdr_clean.csv` | `paper/figures/model_comparison/` 中模型比较图 | 会重新训练多个模型，耗时且需要额外依赖 |
+| `code/paper_plots/model_comparison.py` | `data/processed/mdr_clean.csv` | `paper/figures/model_comparison/histgb.png` | 默认仅训练 HistGB；其余训练调用已注释，但脚本仍导入 CatBoost、XGBoost 和 LightGBM |
 
 `code/common.py` 被数据处理、训练、调参、预测、筛选和辅助绘图脚本**导入**，提供路径、化学式解析、特征与模型读写等公共功能；这些入口脚本之间没有直接的自动调用关系。`code/paper_plots/` 的绘图脚本是从历史 Notebook 提取并适配的独立脚本，不依赖 `common.py`。
 
@@ -62,7 +62,7 @@ data/models/ + 元素及采样设置 ───── screen.py ─────�
 | 路径 | 用途及关系 |
 | --- | --- |
 | `data/source/` | 原始导出及来源数据；`mdr.csv` 是当前清洗入口的默认输入 |
-| `data/processed/` | 已保存的清洗、去重和质量比数据；默认训练和部分绘图读取此处 |
+| `data/processed/` | 清洗快照和重复记录；默认训练和部分绘图读取清洗快照，转换前的数据在 `data/source/mdr.csv` |
 | `data/augmented/` | 保存的历史增强数据，不随 `augment.py` 自动更新 |
 | `data/inputs/` | 预测示例、元素列表等；预测和筛选脚本可读取 |
 | `data/non-superconductors/` | 保留的非超导体来源数据；不是上述脚本的默认输入 |
