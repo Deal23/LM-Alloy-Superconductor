@@ -87,15 +87,24 @@ def _default_data_path() -> str:
     return os.path.join(config.PROJECT_ROOT, "data", "superconductors.csv")
 
 
-def _resolve_dataset(dataset_id: str) -> str:
-    if not dataset_id:
-        return _default_data_path()
+def _resolve_dataset_source(dataset_id: str | None) -> tuple[str, str | None]:
+    """Resolve the storage path and human-readable name from the same index entry."""
+    if dataset_id in (None, "", "builtin"):
+        return _default_data_path(), ""  # Use the default label, not the bundled filename.
     from app.api.data_center import _load_metadata
 
-    meta = _load_metadata()
-    if dataset_id in meta:
-        return os.path.join(config.PROJECT_ROOT, meta[dataset_id]["file_path"])
-    return _default_data_path()
+    if isinstance(dataset_id, str):
+        info = _load_metadata().get(dataset_id)
+        if info is not None:
+            path = os.path.join(config.PROJECT_ROOT, info["file_path"])
+            name = info.get("name")
+            return path, name if isinstance(name, str) and name.strip() else None
+    raise ValueError("数据集不存在，请重新选择；不会改用基础数据训练")
+
+
+def _resolve_dataset(dataset_id: str) -> str:
+    path, _ = _resolve_dataset_source(dataset_id)
+    return path
 
 
 # ---------------------------------------------------------------------------
@@ -249,13 +258,17 @@ def batch_predict():
         return _invalid_model_key()
     if not isinstance(formulas, list) or not formulas or not all(isinstance(f, str) for f in formulas):
         return jsonify({"error": "请提供非空的化学式字符串列表"}), 400
+    if len(formulas) > 1000:
+        return jsonify({"error": "单次最多预测 1000 个化学式，请分批提交"}), 400
     if model_key is None:
         # Bind even a default batch to one key; another request can switch the active model.
         model_key = ModelService.default_prediction_key(config.PROJECT_ROOT)
         if model_key is None:
             return jsonify({"results": [{"error": "No model loaded"} for _ in formulas]})
-    results = [ModelService.predict_formula(f.strip(), model_key, config.PROJECT_ROOT) for f in formulas]
-    return jsonify({"results": results})
+    # Same exact input and model within this request: infer it once, but keep every requested row.
+    names = [f.strip() for f in formulas]
+    unique = {f: ModelService.predict_formula(f, model_key, config.PROJECT_ROOT) for f in dict.fromkeys(names)}
+    return jsonify({"results": [unique[f] for f in names]})
 
 
 # ---------------------------------------------------------------------------
@@ -263,24 +276,68 @@ def batch_predict():
 # ---------------------------------------------------------------------------
 
 
+def _training_arguments(payload, *, min_trees):
+    """Both entry points must evaluate the dataset and split the user actually chose."""
+    if not isinstance(payload, dict):
+        raise ValueError("训练请求必须是 JSON 对象")
+    mode = payload.get("validation_mode", "composition")
+    if mode not in ("composition", "row"):
+        raise ValueError("验证方式须为 composition（按组成）或 row（按记录）")
+    tune = payload.get("auto_tune", False)
+    if not isinstance(tune, bool):
+        raise ValueError("auto_tune 须为布尔值 true 或 false")
+    algo = payload.get("model_type", "ET")
+    if algo not in ("ET", "RF"):
+        raise ValueError("不支持的算法，请选择 ET 或 RF")
+    name = payload.get("display_name")
+    if name is None:
+        name = ""
+    if not isinstance(name, str) or len(name.strip()) > 80:
+        raise ValueError("模型名称须为最多 80 个字符的文本")
+
+    def integer(value, label, minimum):
+        if isinstance(value, str) and value.strip().isdecimal():
+            value = int(value.strip())
+        if type(value) is not int or value < minimum:
+            raise ValueError(f"{label}须为不小于 {minimum} 的整数")
+        return value
+
+    trees = integer(payload.get("n_estimators", 300), "树数量", min_trees)
+    if trees > 2000:
+        raise ValueError("树数量不能超过 2000")
+    split = integer(payload.get("min_samples_split", 2), "分裂最少样本", 2)
+    leaf = integer(payload.get("min_samples_leaf", 1), "叶节点最少样本", 1)
+    depth = payload.get("max_depth")
+    if isinstance(depth, bool):
+        raise ValueError("最大深度须为正整数或留空")
+    depth = None if depth in (None, "None", "", 0, "0") else integer(depth, "最大深度", 1)
+    mf = payload.get("max_features", "sqrt")
+    if mf in (None, "None", ""):
+        mf = None
+    elif not (mf in ("sqrt", "log2") or type(mf) is float and 0 < mf <= 1 or type(mf) is int and mf > 0):
+        raise ValueError("max_features 须为 sqrt、log2、空值、正整数或 (0, 1] 的小数")
+    size = payload.get("test_size", 0.2)
+    try:
+        size = float(size) if not isinstance(size, bool) else None
+    except (TypeError, ValueError, OverflowError):
+        size = None
+    if size is None or not 0 < size < 1:
+        raise ValueError("留出比例须在 0 与 1 之间（不含两端）")
+    path, dataset_name = _resolve_dataset_source(payload.get("dataset_id"))
+    if not os.path.isfile(path):
+        raise ValueError("找不到所选数据文件，请检查基础数据或重新导入数据集")
+    return dict(project_root=config.PROJECT_ROOT, data_path=path, dataset_name=dataset_name, model_type=algo,
+                n_estimators=trees, max_depth=depth, min_samples_split=split, min_samples_leaf=leaf,
+                max_features=mf, display_name=name.strip(), test_size=size, validation_mode=mode, auto_tune=tune)
+
+
 @core_bp.route("/train", methods=["POST"])
 def train():
-    payload = request.get_json(silent=True) or {}
-    dataset_id = payload.get("dataset_id")
-    data_path = _resolve_dataset(dataset_id)
-
-    success, result = TrainingService.train(
-        project_root=config.PROJECT_ROOT,
-        data_path=data_path,
-        model_type=payload.get("model_type", "ET"),
-        test_size=float(payload.get("test_size", 0.2)),
-        n_estimators=int(payload.get("n_estimators", 300)),
-        max_depth=payload.get("max_depth"),
-        min_samples_split=int(payload.get("min_samples_split", 2)),
-        min_samples_leaf=int(payload.get("min_samples_leaf", 1)),
-        max_features=payload.get("max_features", "sqrt"),
-        display_name=payload.get("display_name"),
-    )
+    try:
+        args = _training_arguments(request.get_json(silent=True), min_trees=1)
+    except ValueError as exc:
+        return jsonify({"success": False, "error": str(exc)}), 400
+    success, result = TrainingService.train(**args)
     if success:
         return jsonify({"success": True, "model_info": result})
     return jsonify({"success": False, "error": result.get("error", "Training failed")}), 500
@@ -288,29 +345,9 @@ def train():
 
 @core_bp.route("/training_jobs", methods=["POST"])
 def start_training_job():
-    payload = request.get_json(silent=True) or {}
     try:
-        estimators = int(payload.get("n_estimators", 300))
-        if not 10 <= estimators <= 2000:
-            raise ValueError("树数量必须在 10–2000 之间")
-        if payload.get("model_type", "ET") not in {"ET", "RF"}:
-            raise ValueError("不支持的算法")
-        name = payload.get("display_name", "")
-        if not isinstance(name, str) or len(name.strip()) > 80:
-            raise ValueError("模型名称不能超过 80 个字符")
-        split = int(payload.get("min_samples_split", 2))
-        leaf = int(payload.get("min_samples_leaf", 1))
-        if split < 2 or leaf < 1:
-            raise ValueError("样本数参数无效")
-        dataset_id = payload.get("dataset_id")
-        if dataset_id:
-            from app.api.data_center import _load_metadata
-            if dataset_id not in _load_metadata():
-                raise ValueError("数据集不存在，请重新选择")
-        data_path = _resolve_dataset(dataset_id)
-        if not os.path.isfile(data_path):
-            raise ValueError("找不到数据文件；请确认 data/superconductors.csv 存在")
-    except (ValueError, TypeError) as exc:
+        args = _training_arguments(request.get_json(silent=True), min_trees=10)
+    except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
     with _training_lock:
@@ -319,24 +356,26 @@ def start_training_job():
         job_id = uuid.uuid4().hex
         _training_jobs[job_id] = {"status": "running", "stage": "等待训练", "progress": 0, "started_at": time.time(), "eta_seconds": None}
 
+    fit_anchor = None
+
     def update(stage, progress):
+        nonlocal fit_anchor
         with _training_lock:
             job = _training_jobs[job_id]
             elapsed = time.time() - job["started_at"]
-            # Only tree-fitting progress is proportional to work; preprocessing
-            # and final model serialization have no reliable duration estimate.
-            fraction = (progress - 10) / 75
-            eta = elapsed * (1 - fraction) / fraction if 0 < fraction < 1 and stage.startswith("训练决策树") else None
+            # Timings of pilot folds and disk writes cannot predict the speed of growing the final forest.
+            eta = None
+            if stage.startswith("训练决策树") and 10 <= progress < 85:
+                now = time.monotonic()
+                if fit_anchor is None:
+                    fit_anchor = (progress, now)
+                elif progress > fit_anchor[0]:
+                    eta = (85 - progress) * (now - fit_anchor[1]) / (progress - fit_anchor[0])
             job.update(stage=stage, progress=progress, elapsed_seconds=round(elapsed, 1), eta_seconds=round(eta) if eta is not None else None)
 
     def run():
         try:
-            success, result = TrainingService.train(
-                project_root=config.PROJECT_ROOT, data_path=data_path,
-                model_type=payload.get("model_type", "ET"), n_estimators=estimators,
-                max_depth=payload.get("max_depth"), min_samples_split=split,
-                min_samples_leaf=leaf, display_name=name, progress=update,
-            )
+            success, result = TrainingService.train(**args, progress=update)
             with _training_lock:
                 _training_jobs[job_id].update(status="completed" if success else "failed",
                     stage="训练完成" if success else "训练失败", progress=100 if success else _training_jobs[job_id]["progress"],
@@ -442,9 +481,9 @@ def reliability_explanation():
     return jsonify({
         "description": "以下权重用于启发式比较，不是实验成功概率；缺少验证 R² 时不计算综合评分。",
         "factors": [
-            {"name": "ensemble_std", "weight": "35%", "description": "树模型预测方差，越小越确定"},
-            {"name": "training_proximity", "weight": "30%", "description": "输入配方与训练集的邻近程度"},
-            {"name": "model_r2", "weight": "25%", "description": "模型整体拟合质量"},
+            {"name": "ensemble_std", "weight": "35%", "description": "树间预测的标准差，反映树间分歧，不是经校准的预测区间"},
+            {"name": "training_proximity", "weight": "30%", "description": "与此模型实际训练的最多 5 个最近不同配比的平均相似度；缺少训练参考时不报告实测邻近度，评分中仅用中性值"},
+            {"name": "model_r2", "weight": "25%", "description": "该模型留出验证的 R²，请结合验证划分解读"},
             {"name": "tc_plausibility", "weight": "10%", "description": "预测温度是否在物理合理范围"},
         ],
         "levels": {

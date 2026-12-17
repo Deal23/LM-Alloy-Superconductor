@@ -1,0 +1,83 @@
+/* The two batch measurement views share one responsive dialog shell. */
+.batch-analysis-dialog {
+  --curve-b: #96451f;
+  width: min(68rem, calc(100% - 1.5rem));
+  max-width: none;
+  max-height: calc(100vh - 1.5rem);
+  max-height: calc(100dvh - 1.5rem);
+  margin: auto;
+  padding: clamp(1rem, 2.6vw, 1.75rem);
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+:root[data-theme="dark"] .batch-analysis-dialog { --curve-b: #ffc395; }
+:root:has(.batch-analysis-dialog[open]) { overflow: hidden; }
+.batch-analysis-dialog::backdrop { background: rgb(10 30 25 / 50%); }
+.batch-analysis-dialog .dialog-toolbar h2 { font-size: 1.25rem; }
+.curve-compare-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto auto; gap: .75rem; align-items: end; }
+/* WebKit otherwise includes an unbroken option name in the dialog's scrollable width. */
+.curve-compare-controls select { overflow: clip; }
+.curve-compare-controls label { font-size: 1rem; color: var(--text); }
+.curve-compare-controls label:is([for="curve-compare-a"], [for="curve-compare-b"])::before {
+  content: ''; display: inline-block; width: 1.4em; margin-inline-end: .45em; vertical-align: middle; border-top: 3px solid var(--primary);
+}
+.curve-compare-controls label[for="curve-compare-b"]::before { border-color: var(--curve-b); border-top-style: dashed; }
+#curve-compare-swap { min-height: 44px; justify-self: start; font-size: .95rem; }
+#curve-compare-result:not([hidden]) { display: grid; gap: 1.25rem; margin-top: 1.25rem; }
+#curve-compare-result > div, #curve-compare-plot { min-width: 0; }
+#curve-compare-plot svg { display: block; width: 100%; height: auto; }
+#curve-compare-delta { font-size: 1.08rem; font-weight: 600; }
+#curve-compare-status, #curve-compare-plot-note { color: var(--danger); }
+#curve-compare-notice { color: var(--muted); }
+.batch-analysis-dialog p { overflow-wrap: anywhere; }
+.batch-analysis-dialog p:not(:empty) { margin-block: .6rem; }
+.curve-compare-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .95rem; }
+.curve-compare-table th, .curve-compare-table td { padding: .45rem; border-bottom: 1px solid var(--border); text-align: right; overflow-wrap: anywhere; }
+.curve-compare-table th:first-child { width: 38%; text-align: left; }
+.curve-compare-table thead { background: var(--surface-2); }
+#curve-compare-head-a { color: var(--primary); }
+#curve-compare-head-b { color: var(--curve-b); }
+#curve-compare-export { margin-top: 1rem; }
+@media (min-width: 56rem) {
+  #curve-compare-result { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); align-items: start; }
+}
+@media (max-width: 48rem) {
+  .curve-compare-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .curve-compare-controls select { font-size: 1rem; }
+}
+@media (max-width: 32rem) {
+  .curve-compare-controls { grid-template-columns: minmax(0, 1fr) auto; }
+  .curve-compare-controls > .form-group:nth-child(-n+2) { grid-column: 1 / -1; }
+  .batch-analysis-dialog button { min-height: 44px; }
+}
+
+#recipe-trend-dialog { width: min(56rem, calc(100% - 1.5rem)); }
+.trend-controls, .trend-summary-line { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem 1rem; }
+.trend-controls .form-group { flex: 1 1 8rem; min-width: 0; }
+.trend-controls select { overflow: clip; font-size: 1rem; }
+.trend-summary-line { justify-content: space-between; align-items: center; margin: 1rem 0 .5rem; }
+#recipe-trend-summary { font-weight: 600; }
+#recipe-trend-status, #recipe-trend-plot-note { color: var(--danger); }
+#recipe-trend-notice { color: var(--muted); }
+#recipe-trend-plot { min-width: 0; }
+#recipe-trend-plot svg { display: block; width: 100%; height: auto; }
+.trend-table { table-layout: fixed; width: 100%; min-width: 42rem; border-collapse: collapse; color: var(--text); font-size: .94rem; font-variant-numeric: tabular-nums; }
+.trend-table caption { text-align: start; padding-bottom: .5rem; color: var(--muted); }
+.trend-table th, .trend-table td { border-bottom: 1px solid var(--border); padding: .45rem; text-align: start; overflow-wrap: anywhere; vertical-align: top; }
+.trend-table :is(th, td):nth-child(n+2):nth-child(-n+4) { text-align: end; }
+.trend-table th:last-child { width: 24%; }
+.trend-table thead { background: var(--surface-2); }
+.trend-table th span { display: block; font-weight: 400; }
+.trend-table summary { color: var(--primary); cursor: pointer; }
+@media (max-width: 32rem) {
+  .trend-controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: .5rem; }
+  .trend-summary-line { gap: .35rem; margin-block: .65rem .35rem; }
+  #recipe-trend-summary { font-size: .94rem; }
+  #recipe-trend-export { padding-inline: .6rem; }
+}

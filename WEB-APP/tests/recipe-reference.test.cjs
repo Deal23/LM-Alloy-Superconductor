@@ -4,6 +4,17 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+test('reference controls precede the closed rules; results identify reference Tc separately from this specimen', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../app/templates/recipe_reference.html'), 'utf8');
+  const help = html.match(/<details class="context-help"([^>]*)>\s*<summary>([^<]+)<\/summary>([\s\S]*?)<\/details>/);
+  assert.ok(help); assert.doesNotMatch(help[1], /\bopen\b/); assert.match(help[2], /匹配规则/);
+  assert.match(help[3], /id="recipe-reference-hint".*原子百分点/s); assert.match(help[3], /data\/superconductors\.csv/);
+  const compact = html.replace(help[0], '');
+  assert.match(compact, /<select[^>]*aria-describedby="recipe-reference-hint"/);
+  assert.match(compact, /id="recipe-reference-search"/); assert.match(compact, /非本样品实测/); assert.match(compact, /记录 Tc（K）/);
+  assert.doesNotMatch(compact, /归一至|原子百分点|superconductors\.csv/);
+});
+
 // Drive the real handlers, with deferred replies so the old candidate finishes last.
 test('reference lookup is opt-in, tied to the selected candidate and reset on every plan', async () => {
   const nodes = new Map(), pending = [];

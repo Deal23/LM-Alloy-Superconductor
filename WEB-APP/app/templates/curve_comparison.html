@@ -1,0 +1,40 @@
+<dialog id="curve-compare-dialog" class="batch-analysis-dialog" aria-labelledby="curve-compare-title" closedby="any">
+  <div class="dialog-toolbar">
+    <h2 id="curve-compare-title">对比 R–T 曲线</h2>
+    <button type="button" class="btn btn-secondary btn-sm" id="curve-compare-close" autofocus>关闭</button>
+  </div>
+  <div class="curve-compare-controls">
+    <div class="form-group">
+      <label for="curve-compare-a">A（实线）</label>
+      <select id="curve-compare-a"></select>
+    </div>
+    <div class="form-group">
+      <label for="curve-compare-b">B（虚线）</label>
+      <select id="curve-compare-b"></select>
+    </div>
+    <div class="form-group">
+      <label for="curve-compare-mode">纵轴</label>
+      <select id="curve-compare-mode">
+        <option value="normalized" selected>各自 Rn 归一</option>
+        <option value="raw">原始电阻</option>
+      </select>
+    </div>
+    <button type="button" class="text-button" id="curve-compare-swap">互换 A/B</button>
+  </div>
+  <p id="curve-compare-status" role="status" aria-atomic="true"></p>
+  <div id="curve-compare-result" hidden>
+    <div>
+      <div id="curve-compare-plot"></div>
+      <p id="curve-compare-plot-note" role="status" aria-atomic="true"></p>
+    </div>
+    <div>
+      <p id="curve-compare-delta" role="status" aria-atomic="true"></p>
+      <p id="curve-compare-notice"></p>
+      <table class="curve-compare-table" aria-label="两条曲线的判据对照" aria-describedby="curve-compare-notice">
+        <thead><tr><th scope="col">判据</th><th scope="col" id="curve-compare-head-a">A</th><th scope="col" id="curve-compare-head-b">B</th></tr></thead>
+        <tbody id="curve-compare-rows"></tbody>
+      </table>
+      <button type="button" class="btn btn-secondary btn-sm" id="curve-compare-export" disabled>导出判据 CSV</button>
+    </div>
+  </div>
+</dialog>

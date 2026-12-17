@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { parse, analyze } = require('../app/static/transition-math.js');
+const { parse, parseSweep, analyze } = require('../app/static/transition-math.js');
 
 const demo = 'T_K,R_ohm\n2,0\n3,0\n4,0.2\n5,0.6\n6,1\n7,1\n8,1';
 const readings = (...rs) => rs.map((r, t) => ({t, r}));
@@ -18,8 +18,11 @@ test('demo: inclusive normal-state mean, three interpolated temperatures and 90â
 test('BOM, blank lines, quoted TSV header/numbers and a single cooling sweep', () => {
   const text = '\uFEFF\r\n  \r\n"T (K)"\t"R (Î©)"\r\n"4"\t"+2e-1"\r\n3\t.0\r\n"2."\t"-5E-3"\r\n';
   const expected = [{t: 2, r: -0.005}, {t: 3, r: 0}, {t: 4, r: 0.2}];
+  const warming = ' \t\r 2, -0.005\r"3",0\r4,2e-1'; // headerless CSV
+  assert.deepEqual(parseSweep(text), {points: expected, direction: 'cooling'});
+  assert.deepEqual(parseSweep(warming), {points: expected, direction: 'warming'});
   assert.deepEqual(parse(text), expected);
-  assert.deepEqual(parse(' \t\r 2, -0.005\r"3",0\r4,2e-1'), expected); // headerless CSV
+  assert.deepEqual(parse(warming), expected);
   const cooling = parse(demo).reverse(), original = cooling.slice();
   assert.deepEqual(analyze(cooling, 6, 8), analyze(parse(demo), 6, 8));
   assert.deepEqual(cooling, original); // never reverse a caller's array in place

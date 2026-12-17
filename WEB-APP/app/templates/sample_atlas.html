@@ -1,9 +1,4 @@
-<section class="section" id="section-explore" aria-labelledby="atlas-heading">
-  <header class="atlas-cover atlas-masthead">
-    <h2 id="atlas-heading">材料样本馆</h2>
-    <p>按元素查找材料，比较数据集记录的临界温度（Tc）。</p>
-  </header>
-
+<section class="section" id="section-explore" aria-labelledby="page-title">
   <div class="atlas-layout">
     <div class="atlas-catalog">
       <form id="sample-search" class="panel atlas-filter" aria-label="筛选材料记录">
@@ -21,9 +16,9 @@
         <div class="atlas-filter-tools">
           <details class="context-help">
             <summary>筛选与数据来源</summary>
-            <p><span id="sample-filter-hint">最多填写 6 个元素符号，用逗号或空格分隔。</span>结果同时包含所填元素，也可含其他元素。留空表示不限元素；快捷检索会将最低 Tc 设为 0 K。</p>
-            <p>来源：LM-based-SC 冻结副本 <code>data/superconductors.csv</code>。临界温度取自 <code>Tc_K</code>（K），是数据集记录值，不是模型预测。原子分数换算为原子百分比（at%），CSV 行号包含表头。</p>
-            <p>同一配方可能对应不同实验条件，因此按行保留记录。含 Ga、In 等元素并不表示材料在液态下超导。</p>
+            <p id="sample-filter-hint">最多 6 个元素，以逗号或空格分隔；留空不限。结果含全部所选元素，也可含其他元素。快捷检索会将最低 Tc 重置为 0 K。</p>
+            <p>来源：LM-based-SC 冻结副本 <code>data/superconductors.csv</code>。以记录 <code>Tc_K</code>（K）降序排列，不是模型预测；组成以原子百分比（at%）显示。CSV 行号包含表头。</p>
+            <p>不同实验条件可能对应同一配方，各行分别保留。含 Ga 或 In 不代表材料在液态下超导。</p>
           </details>
           <div class="atlas-presets" role="group" aria-label="快捷检索（最低 Tc 为 0 K）">
             <button type="button" class="atlas-chip" data-sample-elements="Ga,In" aria-pressed="true">Ga + In</button>
@@ -36,7 +31,7 @@
 
       <div class="atlas-results-head">
         <div><h3 id="sample-results-title" tabindex="-1">样本记录</h3><p id="sample-status" role="status"></p></div>
-        <button type="button" class="text-button atlas-board-link" id="sample-jump-board">查看对照 ↓</button>
+        <button type="button" class="text-button atlas-board-link" id="sample-jump-board" aria-controls="sample-board" hidden>查看对照 ↓</button>
       </div>
       <div class="atlas-cards" id="sample-cards" role="group" aria-labelledby="sample-results-title"></div>
       <div class="dataset-pagination" id="sample-pagination" role="group" aria-label="样本分页" hidden>
@@ -46,7 +41,7 @@
       </div>
     </div>
 
-    <aside class="panel atlas-board" id="sample-board" aria-labelledby="sample-board-title" tabindex="-1">
+    <aside class="panel atlas-board" id="sample-board" aria-labelledby="sample-board-title" tabindex="-1" hidden>
       <div class="atlas-board-head">
         <h3 id="sample-board-title">样本对照</h3>
         <span id="sample-selected-count" class="atlas-counter" role="status" aria-label="已选记录">0 / 4</span>

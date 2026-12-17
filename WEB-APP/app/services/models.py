@@ -49,7 +49,7 @@ def _finite_metrics(raw, key=None) -> Dict[str, float]:
             continue
         if not math.isfinite(number) or (name == "R2" and number > 1):
             continue
-        if name in ("RMSE", "MAE", "MSE", "MARE", "SMAPE", "accuracy") and number < 0:
+        if name in ("RMSE", "MAE", "group_MAE", "MSE", "MARE", "SMAPE", "accuracy") and number < 0:
             continue
         metrics[name] = number
     return metrics
@@ -79,10 +79,6 @@ class ModelService:
         return os.path.join(project_root, "ml", "models")
 
     @classmethod
-    def _data_path(cls, project_root: str) -> str:
-        return os.path.join(project_root, "data", "superconductors.csv")
-
-    @classmethod
     def _load_metrics(cls, model_dir: str, key: str, metadata=None) -> Dict[str, float]:
         """Use only this exact key's records; a valid metrics-file field takes precedence."""
         if not valid_model_key(key):
@@ -110,7 +106,7 @@ class ModelService:
         try:
             with open(path, "r", encoding="utf-8") as f:
                 metadata = json.load(f)
-            return metadata if isinstance(metadata, dict) else {}
+            return metadata if _same_model(metadata, key) else {}
         except Exception as e:
             logger.warning(f"Failed to load metadata for {key}: {e}")
             return {}
@@ -121,6 +117,13 @@ class ModelService:
         model_dir = cls._model_dir(project_root)
         meta = cls._read_metadata_file(model_dir, key)
         metrics = cls._load_metrics(model_dir, key, meta)
+        validation = meta["validation"] if _same_model(meta.get("validation"), key) else {}
+        recorded = meta.get("metrics")
+        # The web trainer records null for an undefined holdout R² (e.g. constant Tc).
+        # Keep it in the displayed report without treating missing legacy scores as measurements.
+        if (validation.get("mode") in ("composition", "row") and _same_model(recorded, key)
+                and "R2" in recorded and recorded["R2"] is None and "R2" not in metrics):
+            metrics = {**metrics, "R2": None}
 
         model_path = os.path.join(model_dir, f"{key}.joblib")
         feature_path = os.path.join(model_dir, f"{key}_feature.joblib")
@@ -148,6 +151,8 @@ class ModelService:
             "file_size": file_size,
             "feature_count": feature_count or 0,
             "metrics": metrics,
+            "validation": validation,
+            "tuning": meta["tuning"] if _same_model(meta.get("tuning"), key) else {},
             "hyperparameters": meta.get("hyperparameters", {}),
             "dataset": meta.get("dataset", {}),
             "train_info": {
@@ -349,22 +354,31 @@ class ModelService:
 
         model = entry["model"]
         features = entry["features"]
+        named = getattr(model, "feature_names_in_", None)
+        if (not features or not all(isinstance(e, str) for e in features) or len(set(features)) != len(features)
+                or getattr(model, "n_features_in_", len(features)) != len(features)
+                or (named is not None and list(named) != list(features))):
+            return {"formula": formula, "error": "所选模型和特征文件的列数或顺序不符，请恢复配套的特征文件。"}
         model_dir = cls._model_dir(project_root or config.PROJECT_ROOT)
         metadata = cls._read_metadata_file(model_dir, key)
+        if not _same_model(metadata, key):
+            metadata = {}
         # Even an empty evaluation snapshot belongs to this loaded estimator. Do not
         # pair it with a new file (or a different project) that happens to reuse the key.
         metrics = (_finite_metrics(entry["metrics"], key) if "metrics" in entry
                    else cls._load_metrics(model_dir, key, metadata))
 
         # Parse formula
-        custom = metadata.get("composition_scope") == "custom"
+        custom = getattr(model, "lmsc_composition_scope_", metadata.get("composition_scope")) == "custom"
+        encoding = getattr(model, "lmsc_feature_encoding_", metadata.get("feature_encoding"))
         try:
             fractions = parse_scoped_formula(formula, unrestricted=custom)
         except ValueError as e:
             return {"formula": formula, "error": str(e)}
-        if custom and set(fractions) - set(features):
-            return {"formula": formula, "error": "化学式含有该自定义模型训练特征之外的元素：" + ", ".join(sorted(set(fractions) - set(features)))}
-        ratios = fractions if metadata.get("feature_encoding") == "atomic_fraction" else parse_formula(formula)
+        unsupported = sorted(fractions.keys() - set(features))
+        if unsupported:
+            return {"formula": formula, "error": "化学式含有该模型训练特征之外的元素：" + ", ".join(unsupported)}
+        ratios = fractions if encoding == "atomic_fraction" else parse_formula(formula)
 
         if not ratios:
             return {"error": "Invalid formula"}
@@ -373,24 +387,36 @@ class ModelService:
         if unknown:
             return {"error": f"Unknown elements: {unknown}"}
 
-        feature_row = {e: ratios.get(e, 0.0) for e in features}
-        input_df = pd.DataFrame([feature_row], columns=features)
+        values = np.array([[ratios.get(e, 0.0) for e in features]], dtype=float)
+        input_df = None
 
-        # Tree predictions
-        if hasattr(model, "estimators_"):
-            tree_preds = np.array([tree.predict(input_df)[0] for tree in model.estimators_])
-            pred = float(np.mean(tree_preds))
-            std = float(np.std(tree_preds))
+        def predict_one(estimator):
+            nonlocal input_df
+            # sklearn fits forest members without column names. Reuse one ordered array
+            # for those estimators, but preserve named inputs for legacy/custom predictors.
+            if (type(estimator).__module__.startswith("sklearn.")
+                    and getattr(estimator, "feature_names_in_", None) is None):
+                return float(estimator.predict(values)[0])
+            if input_df is None:
+                input_df = pd.DataFrame(values, columns=features)
+            return float(estimator.predict(input_df)[0])
+
+        trees = getattr(model, "estimators_", None)
+        std = None
+        if trees is not None and len(trees):
+            tree_preds = np.array([predict_one(tree) for tree in trees])
+            with np.errstate(over="ignore", invalid="ignore"):
+                pred = float(np.mean(tree_preds))
+                std = float(np.std(tree_preds))
         else:
-            tree_preds = None
-            pred = float(model.predict(input_df)[0])
-            std = 0.0
+            pred = predict_one(model)
+        if not math.isfinite(pred) or (std is not None and not math.isfinite(std)):
+            return {"formula": formula, "error": "模型返回了非有限的预测值，无法报告 Tc。"}
 
-        reliability = cls._reliability(pred, tree_preds, fractions, features, metrics, None if custom else project_root)
-        if custom:
-            reliability["details"]["training_proximity"] = None
-            reliability["proximity_note"] = ("自定义训练集邻近度未计算，评分使用中性默认值。"
-                                             if reliability["score"] is not None else "自定义训练集邻近度未计算。")
+        # Legacy predictors can use raw stoichiometry. Proximity always uses atomic fractions.
+        query = np.array([fractions.get(e, 0.0) for e in features])
+        proximity = cls._training_proximity(query, getattr(model, "lmsc_training_compositions_", None))
+        reliability = cls._reliability(pred, std, proximity, metrics)
         return {
             "formula": formula,
             "predicted_tc": round(pred, 2),
@@ -402,88 +428,79 @@ class ModelService:
         }
 
     @classmethod
-    def _reliability(cls, pred: float, tree_preds: Optional[np.ndarray], ratios: Dict[str, float],
-                     features: List[str], metrics: Dict, project_root: Optional[str]) -> Dict[str, Any]:
+    def _reliability(cls, pred: float, std: Optional[float], proximity: Tuple[Optional[float], Optional[float], int],
+                     metrics: Dict) -> Dict[str, Any]:
         measured = _finite_metrics(metrics)
         r2 = measured.get("R2")
-        has_trees = tree_preds is not None and len(tree_preds) > 0
-        std = float(np.std(tree_preds)) if has_trees else 0.0
-        if r2 is None:
-            return {
-                "score": None, "level": "未评估",
-                "reason": "此模型没有保存有效的验证集 R²，无法计算综合可靠度评分。Tc 仍是模型预测值，不是实测结果。",
-                "confidence_interval": f"± {1.96 * std:.2f} K" if has_trees else None,
-                "details": {"ensemble_std": round(std, 3) if has_trees else None, "training_proximity": None,
-                            "model_r2": None, "rmse": measured.get("RMSE")},
-            }
-        std_score = max(0.0, 100.0 - std * 5.0)
-
-        input_vec = np.array([ratios.get(e, 0.0) for e in features])
-        proximity = cls._training_proximity(input_vec, features, project_root)
-        proximity_score = proximity * 100.0
-
-        model_score = r2 * 100.0
-
-        plausibility = cls._plausibility(pred)
-        plausibility_score = plausibility * 100.0
-
-        final = (
-            std_score * 0.35
-            + proximity_score * 0.30
-            + model_score * 0.25
-            + plausibility_score * 0.10
-        )
-        final = min(100.0, max(0.0, final))
-
-        level = "高" if final >= 75 else "中" if final >= 50 else "低"
-
-        return {
-            "score": round(final, 1),
-            "level": level,
-            "confidence_interval": f"± {1.96 * std:.2f} K",
+        similarity, nearest, count = proximity
+        report = {
+            "score": None, "level": "未评估",
+            # Tree spread is descriptive, not a calibrated confidence or prediction interval.
+            "confidence_interval": None,
             "details": {
-                "ensemble_std": round(std, 3),
-                "training_proximity": round(proximity * 100, 1),
+                "ensemble_std": round(std, 3) if std is not None else None,
+                "training_proximity": similarity,
+                "nearest_distance_pp": nearest,
+                "neighbor_count": count,
                 "model_r2": r2,
                 "rmse": measured.get("RMSE"),
             },
         }
+        if similarity is None:
+            report["proximity_note"] = "该模型未保存可用的训练集配比参照，无法计算邻近度。"
+            if r2 is not None:
+                report["proximity_note"] += "仅在综合评分中使用中性默认值 50%，不是测得的相似度。"
+        if r2 is None:
+            report["reason"] = "此模型没有保存有效的验证集 R²，无法计算综合评分。预测 Tc 不是实测结果，不能证明超导性。"
+            return report
 
-    @classmethod
-    def _training_proximity(cls, input_vec: np.ndarray, features: List[str], project_root: Optional[str], k: int = 5) -> float:
-        if not project_root:
-            return 0.5
-        path = cls._data_path(project_root)
-        if not os.path.exists(path):
-            return 0.5
+        # Keep the legacy score weights and defaults; never expose defaults as measurements.
+        std_score = max(0.0, 100.0 - (std if std is not None else 0.0) * 5.0)
+        proximity_score = similarity if similarity is not None else 50.0
+        final = (std_score * 0.35 + proximity_score * 0.30
+                 + (r2 * 100.0) * 0.25 + (cls._plausibility(pred) * 100.0) * 0.10)
+        final = min(100.0, max(0.0, final))
+        report["score"] = round(final, 1)
+        report["level"] = "高" if final >= 75 else "中" if final >= 50 else "低"
+        return report
+
+    @staticmethod
+    def _training_proximity(query: np.ndarray, reference) -> Tuple[Optional[float], Optional[float], int]:
+        """Similarity (%), minimum total-variation distance (at.%-points), and distinct neighbors used."""
+        unavailable = (None, None, 0)
+        if reference is None:
+            return unavailable
         try:
-            import pandas as pd
-            df = pd.read_csv(path, low_memory=False, nrows=2000)
-            if all(e in df.columns for e in features) and "Tc_K" in df.columns:
-                train_matrix = df[features].to_numpy(dtype=float)
-                distances = np.linalg.norm(train_matrix - input_vec, axis=1)
-                nearest = np.sort(distances)[:min(k, len(distances))]
-                return 1.0 - min(float(np.mean(nearest)) / np.sqrt(len(input_vec)), 1.0)
-            train_vecs = []
-            for _, row in df.iterrows():
-                formula = str(row.iloc[0])
-                try:
-                    ratios = parse_formula(formula)
-                    train_vecs.append([ratios.get(e, 0.0) for e in features])
-                except Exception:
-                    continue
-            if not train_vecs:
-                return 0.5
-            train_matrix = np.array(train_vecs)
-            distances = np.linalg.norm(train_matrix - input_vec, axis=1)
-            nearest = np.sort(distances)[:min(k, len(distances))]
-            mean_dist = float(np.mean(nearest))
-            max_dist = np.sqrt(len(input_vec))
-            normalized = min(mean_dist / max_dist, 1.0) if max_dist > 0 else 0.0
-            return 1.0 - normalized
-        except Exception as e:
-            logger.warning(f"Proximity computation failed: {e}")
-            return 0.5
+            rows = np.asarray(reference)
+        except (TypeError, ValueError, OverflowError):
+            return unavailable
+        if (rows.ndim != 2 or rows.shape[1] != query.size or not rows.size
+                or rows.dtype.kind not in "iuf" or not np.isfinite(rows).all()
+                or rows.min() < 0 or rows.max() > 1):
+            return unavailable
+
+        # Rounding each fraction to 12 decimals may slightly perturb the unit sum.
+        # Reject malformed references rather than renormalizing counts or percentages.
+        rows = np.round(rows.astype(np.float64, copy=False), 12)
+        if not np.allclose(rows.sum(axis=1), 1.0, rtol=0, atol=query.size * 1e-12):
+            return unavailable
+        total = float(query.sum())
+        if not math.isfinite(total) or total <= 0 or (query < 0).any():
+            return unavailable
+        query = np.round(query / total, 12)
+        distances = np.clip(50.0 * np.abs(rows - query).sum(axis=1), 0.0, 100.0)
+
+        # The persisted rows are distinct by construction. Defend against repeats without
+        # sorting/uniquing the entire composition matrix on each prediction.
+        seen, nearest = set(), []
+        for idx in np.argsort(distances):
+            composition = tuple(rows[idx])
+            if composition not in seen:
+                seen.add(composition)
+                nearest.append(distances[idx])
+                if len(nearest) == 5:
+                    break
+        return 100.0 - float(np.mean(nearest)), float(nearest[0]), len(nearest)
 
     @classmethod
     def _plausibility(cls, tc: float) -> float:
@@ -500,11 +517,5 @@ class ModelService:
     @classmethod
     def _interpretation(cls, tc: float, level: str) -> str:
         if tc < 0:
-            return "负温度无物理意义，可能模型外推不可靠。"
-        if tc < 5:
-            return f"预测为低温超导体（{level}可靠性）。" + ("" if level == "高" else "建议实验验证。")
-        if tc < 20:
-            return f"预测为中温超导体（{level}可靠性）。"
-        if tc < 100:
-            return f"预测为高温超导体（{level}可靠性）。" + ("" if level == "高" else "模型外推范围，需谨慎对待。")
-        return "预测为极高温度超导，请注意模型主要训练数据在 0-150 K 范围。"
+            return "预测 Tc 为负值，没有物理意义，不能据此判断超导性。"
+        return f"模型预测 Tc 为 {tc:.2f} K（启发式评分：{level}）。该估计仅供筛选，不能证明超导性，仍需实验验证。"

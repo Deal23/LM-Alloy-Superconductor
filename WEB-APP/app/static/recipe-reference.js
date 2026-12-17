@@ -50,7 +50,7 @@ const RecipeReference = (() => {
     clearResult();
     const id = requestId;
     el('search').disabled = true;
-    el('status').textContent = '正在查找内置记录…';
+    el('status').textContent = '正在查找内置记录';
     try {
       const components = row.components.map(({element, at_pct}) => ({element, at_pct}));
       const data = await fetchJson('/api/dataset/builtin/composition-reference', {

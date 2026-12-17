@@ -99,6 +99,18 @@ test('reviewed exports keep original targets, use the frozen masses and escape o
   assert.equal(sheet.toCsv(plan, [-1], null, reviews), sheet.toCsv(plan, [-1])); // Only selected reviews affect the schema.
 });
 
+test('curve columns cover selected specimens only; preserve manual Tc, a true zero, and an unresolved last measurement', () => {
+  const plan = example(), reviews = new Map([[0, {masses_g: {In: 2.5, Ga: 7.5}, measured_tc_k: 7}]]);
+  const r = {source: '本地文件：冷却.csv', min: 6, max: 8, tc50: null};
+  const curves = new Map([[0, [{...r, tc50: 5}, r]], [1, [{...r, tc50: 0}]]]);
+  const rows = readTable(sheet.toCsv(plan, [-1, 0, 1], null, reviews, curves));
+  assert.deepEqual(rows.map(row => row['R-T曲线次数']), ['0', '2', '1']);
+  assert.deepEqual(rows.map(row => row['最近曲线_Tc50_K']), ['', '', '0']);
+  assert.deepEqual(rows.map(row => row['实测_Tc_K']), ['', '7', '']);
+  assert.equal(rows[1]['最近曲线_参考下限_K'], '6'); assert.equal(rows[2]['最近曲线_来源'], r.source);
+  assert.equal(sheet.toCsv(plan, [-1], null, reviews, curves), sheet.toCsv(plan, [-1]));
+});
+
 test('missing values never turn into zeros; a zero individual mass, but not a zero total, can be saved', () => {
   const plan = example(), actual = r => sheet.actualComposition(plan, r);
   for (const bad of [undefined, '', '0', null, false, -1, NaN, Infinity]) {

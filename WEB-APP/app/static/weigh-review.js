@@ -6,7 +6,8 @@ const WeighReview = (() => {
     return String(Number.isFinite(rounded) ? rounded : n);
   };
   const signed = n => (n > 0 ? '+' : '') + fmt(n);
-  let sheet = null, row = null, savedForm = '';
+  let sheet = null, row = null, savedForm = '', reportedDraft = '';
+  let inline = false, parkedFocus = null, draftChanged = () => {};
 
   // Compare the actual controls, not only input events (autofill and invalid number edits can bypass them).
   function formState() {
@@ -14,14 +15,19 @@ const WeighReview = (() => {
     const fields = ['experiment', 'tc', 'note', ...(sheet.base.fixed_stock ? ['stock-mass'] : []), ...sheet.base.elements.map(e => `mass-${e}`)];
     return JSON.stringify(fields.map(name => { const input = el(name); return [input.value, input.validity.badInput]; }));
   }
-  function syncActions() {
-    const dirty = formState() !== savedForm, recorded = row && sheet.reviews.has(row.offset);
+  const isDirty = () => formState() !== savedForm;
+  const hasRecords = () => Boolean(sheet?.reviews.size || sheet?.curves?.size);
+  const hasWork = () => hasRecords() || isDirty();
+  function syncLock() {
+    const current = formState(), dirty = current !== savedForm, recorded = row && sheet.reviews.has(row.offset);
     el('reset').hidden = !dirty;
     el('delete').hidden = el('result').hidden = dirty || !recorded;
-    // A native fieldset covers all current and future geometry controls, including gradient and row buttons.
-    const locked = dirty || Boolean(sheet?.reviews.size);
+    // The native fieldset locks the recipe geometry, not the specimen editor or selection.
+    const locked = dirty || hasRecords();
     $('recipe-editor-fields').disabled = locked;
     $('recipe-edit-guard').hidden = !locked;
+    const draft = dirty ? current : '';
+    if (reportedDraft !== draft) { reportedDraft = draft; draftChanged(); }
     return dirty;
   }
   function note(text, error = false) {
@@ -32,12 +38,12 @@ const WeighReview = (() => {
     const rows = sheet?.base.rows || [], select = el('specimen');
     select.innerHTML = rows.map((r, i) => {
       const label = r.offset === 0 ? '基准' : `${sheet.base.sweep.vary} ${signed(r.delta_pct)} 点`;
-      const saved = sheet.reviews.has(r.offset) ? ' · 已记录' : '';
-      return `<option value="${r.offset}">${RecipeSheet.sampleCode(i)} · ${escapeHtml(label)}${saved}</option>`;
+      const marked = sheet.reviews.has(r.offset) ? ' · 已记入本批' : '';
+      return `<option value="${r.offset}">${RecipeSheet.sampleCode(i)} · ${escapeHtml(label)}${marked}</option>`;
     }).join('');
     select.value = row ? String(row.offset) : '';
     select.disabled = !row;
-    el('count').textContent = row ? `已记录 ${sheet.reviews.size} / ${rows.length} 份` : '';
+    el('count').textContent = row ? `本批已记入 ${sheet.reviews.size} / ${rows.length} 份` : '';
   }
   function compare(actual) {
     const stock = sheet?.base.fixed_stock;
@@ -53,12 +59,15 @@ const WeighReview = (() => {
   }
   function showRecord() {
     const record = row && sheet.reviews.get(row.offset), stock = row && sheet.base.fixed_stock;
-    const input = (name, label, grams, hint = '') => {
+    const input = (name, label, grams) => {
       const id = `recipe-review-${escapeHtml(name)}`;
-      return `<div class="form-group"><label for="${id}">${escapeHtml(label)}（g）<small>目标 ${fmt(grams)} g${hint}</small></label><input id="${id}" type="number" inputmode="decimal" min="0" step="any" required></div>`;
+      return `<div class="form-group"><label for="${id}">${escapeHtml(label)}（g）<small>目标 ${fmt(grams)} g</small></label><input id="${id}" type="number" inputmode="decimal" min="0" step="any" required></div>`;
     };
-    el('masses').innerHTML = (stock ? input('stock-mass', '固定原料实称', stock.mass_g, '；未投入填 0') : '') +
-      (row?.components || []).map(c => stock ? input(`mass-${c.element}`, `${c.element} 纯料实际补加量`, c.add_g, '；未补加填 0')
+    const source = stock?.formula || (stock?.basis === 'mass_ratio' ? `${RecipeSheet.ratioText(stock.components)}，质量比` : '');
+    const feed = stock ? `母体${source ? `（${source}）` : ''}每份只称一次；元素栏只填补加纯料。` : '';
+    el('feed-hint').textContent = row ? `${feed}未知质量留空，未投入才填 0。` : '';
+    el('masses').innerHTML = (stock ? input('stock-mass', '固定原料实称', stock.mass_g) : '') +
+      (row?.components || []).map(c => stock ? input(`mass-${c.element}`, `${c.element} 纯料实际补加量`, c.add_g)
         : input(`mass-${c.element}`, `${c.element} 实称`, c.mass_g)).join('');
     if (stock) el('stock-mass').value = record?.stock_mass_g ?? '';
     for (const c of row?.components || []) el(`mass-${c.element}`).value = record?.masses_g[c.element] ?? '';
@@ -67,10 +76,47 @@ const WeighReview = (() => {
     el('note').value = record?.note ?? '';
     savedForm = formState();
     compare(record ? RecipeSheet.actualComposition(sheet.base, record) : null);
-    syncActions(); note('');
+    syncLock(); note('');
+  }
+
+  // Keep the live controls (even an unfinished number) out of the table while its rows are replaced.
+  function moveEditor(details, host) {
+    if (!host || details.parentElement === host) return;
+    if (host.moveBefore) host.moveBefore(details, null); // State-preserving DOM move, including focus and selection.
+    else host.appendChild?.(details);
+  }
+  function park() {
+    if (!inline) return;
+    const details = $('recipe-review'), home = el('home');
+    if (!home || details.parentElement === home) return;
+    parkedFocus = details.contains?.(document.activeElement) ? document.activeElement : null;
+    moveEditor(details, home);
+  }
+  function dock() {
+    if (!inline) return;
+    moveEditor($('recipe-review'), el(`slot-${row.offset}`) || el('home'));
+    if (parkedFocus && parkedFocus !== document.activeElement) parkedFocus.focus({preventScroll: true});
+    parkedFocus = null;
+  }
+  function edit(offset, keepSelector = false) {
+    const next = sheet?.base.rows.find(r => String(r.offset) === String(offset));
+    const select = el('specimen'), details = $('recipe-review');
+    if (!next) { select.value = row ? String(row.offset) : ''; return false; }
+    if (syncLock() && row !== next) {
+      select.value = String(row.offset); details.open = true;
+      note('本份有未记入的实称修改，请先记入本批或撤销修改，再切换样品。', true);
+      (keepSelector ? select : el('save')).focus();
+      return false;
+    }
+    if (row !== next) { row = next; showRecord(); } // Reopening the same specimen must not reset a draft.
+    select.value = String(row.offset); inline = true; dock(); details.open = true;
+    const firstMass = sheet.base.fixed_stock ? 'stock-mass' : `mass-${row.components[0].element}`;
+    (keepSelector ? select : el(firstMass)).focus();
+    return true;
   }
   function setSheet(next) {
     if (sheet === next) return; // Prediction/model refreshes must not even overwrite an uncommitted edit.
+    park(); inline = false; parkedFocus = null;
     sheet = next;
     row = next?.base.rows.find(r => r.offset === 0) || null;
     $('recipe-review').open = false;
@@ -84,55 +130,56 @@ const WeighReview = (() => {
     if (!raw || !input.validity.valid || !Number.isFinite(value) || value < 0 ||
         (value === 0 && /[1-9]/.test(raw.split(/e/i)[0]))) {
       input.focus();
-      const hint = optional ? '，未测请留空' : sheet.base.fixed_stock ? '；确实未投料才填 0，称量未知时请勿保存' : '，未称不能用空白代替 0';
+      const hint = optional ? '（K），未测请留空' : '（g）；未知质量不能记入本批，确实未投入才填 0';
       throw new Error(`${label}请填写非负的有限数值${hint}。`);
     }
     return value;
   }
-  function save(event, refreshSelection) {
+  function save(event, onRecordChange) {
     event.preventDefault();
     if (!row) return;
+    let record, actual;
     try {
       const stock = sheet.base.fixed_stock;
-      const record = {experiment_id: el('experiment').value, note: el('note').value, measured_tc_k: readNumber('tc', '实测 Tc', true),
+      record = {
         ...(stock ? {stock_mass_g: readNumber('stock-mass', '固定原料的实际称量')} : {}),
-        masses_g: Object.fromEntries(sheet.base.elements.map(e => [e, readNumber(`mass-${e}`, `${e} 的实际${stock ? '纯料补加量' : '称量'}`)]))};
-      const actual = RecipeSheet.actualComposition(sheet.base, record); // Validate the whole row before replacement.
-      sheet.reviews.set(row.offset, record);
-      savedForm = formState();
-      choices(); compare(actual); syncActions(); refreshSelection();
-      note(sheet.selected.has(row.offset) ? '本份已保存，可导出所选称量 CSV。' : '本份已保存，但未勾选；要导出这份记录，请先勾选此样品。');
-    } catch (error) { syncActions(); note(error.message, true); }
+        masses_g: Object.fromEntries(sheet.base.elements.map(e => [e, readNumber(`mass-${e}`, `${e} 的实际${stock ? '纯料补加量' : '称量'}`)])),
+        experiment_id: el('experiment').value, measured_tc_k: readNumber('tc', '实测 Tc', true), note: el('note').value};
+      actual = RecipeSheet.actualComposition(sheet.base, record); // Validate the whole row before replacement.
+    } catch (error) { syncLock(); note(error.message, true); return; }
+    const offset = row.offset;
+    if (sheet.reviews.has(offset) && !isDirty()) { note('本份实称已记入本批，没有新的修改。'); return; }
+    sheet.reviews.set(offset, record); savedForm = formState();
+    choices(); compare(actual); syncLock();
+    note(sheet.selected.has(offset) ? '本份实称已记入本批。' : '本份实称已记入本批；样品未勾选，不纳入称量 CSV。');
+    onRecordChange(offset);
   }
   function readyToExport(selected) {
-    if (!row || !selected.has(row.offset) || !syncActions()) return true;
+    if (!row || !syncLock() || !selected.has(row.offset)) return true;
     $('recipe-review').open = true;
-    note('所选样品中有未保存的修改，请先保存本份或撤销修改，再导出。', true);
+    note('所选样品有未记入的实称修改，请先记入本批或撤销修改，再导出。', true);
     el('save').focus();
     return false;
   }
-  function init(refreshSelection) {
-    el('specimen').addEventListener('change', () => {
-      const next = sheet?.base.rows.find(r => String(r.offset) === el('specimen').value), dirty = syncActions();
-      if (!next || dirty) {
-        el('specimen').value = row ? String(row.offset) : '';
-        if (dirty) note('本份输入尚未保存，请先保存或撤销修改，再切换样品。', true);
-        return;
-      }
-      row = next; showRecord();
-    });
-    // Check silent autofill, too, before a pointer or keyboard user begins to edit the base.
+  function init(onRecordChange, onDraftChange = () => {}) {
+    draftChanged = onDraftChange;
+    // Leave arrow-key focus on the selector when it moves along with the form.
+    el('specimen').addEventListener('change', () => edit(el('specimen').value, true));
     const editor = $('recipe-editor-fields');
-    editor.addEventListener('pointerdown', syncActions, true);
-    editor.addEventListener('focusin', syncActions);
-    el('form').addEventListener('input', () => note(syncActions() ? '本份修改尚未保存。' : ''));
-    el('form').addEventListener('submit', event => save(event, refreshSelection));
-    el('reset').addEventListener('click', () => { showRecord(); note('已撤销本份未保存的修改。'); el('specimen').focus(); });
+    editor.addEventListener('pointerdown', syncLock, true);
+    editor.addEventListener('focusin', syncLock);
+    el('form').addEventListener('focusin', syncLock); // Also reveal reset when an external guard returns to an autofilled form.
+    el('form').addEventListener('input', () => note(syncLock() ? '本份修改尚未记入本批。' : ''));
+    el('form').addEventListener('submit', event => save(event, onRecordChange));
+    el('reset').addEventListener('click', () => { showRecord(); note('已撤销本份修改，本批记录未变。'); el('specimen').focus(); });
     el('delete').addEventListener('click', () => {
-      if (!row || !sheet.reviews.has(row.offset) || !confirm('确定删除本份已保存的实称记录？其他样品不变。')) return;
-      sheet.reviews.delete(row.offset); choices(); showRecord(); refreshSelection();
-      note('已删除本份记录。'); el('specimen').focus();
+      if (!row || !sheet.reviews.has(row.offset)) return;
+      if (syncLock()) { note('本份有未记入的修改。要删除原记录，请先撤销修改。', true); el('reset').focus(); return; }
+      if (!confirm('确定从本批删除这份实称记录？其他样品不变。')) return;
+      const offset = row.offset;
+      sheet.reviews.delete(offset); choices(); showRecord();
+      note('已从本批删除本份实称记录。'); onRecordChange(offset); el('specimen').focus();
     });
   }
-  return { init, setSheet, readyToExport, hasWork: () => Boolean(sheet?.reviews.size) || formState() !== savedForm };
+  return { init, setSheet, edit, park, dock, isDirty, hasWork, syncLock, readyToExport };
 })();

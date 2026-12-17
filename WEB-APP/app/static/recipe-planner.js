@@ -25,10 +25,10 @@ const RecipePlanner = (() => {
     el('stock-example').disabled = !stockMode() || Boolean(options && !['Ga', 'In', 'Sn'].every(e => options.elements.includes(e)));
     el('basis').disabled = quickStock() || !options || busy === 'convert';
     el('generate').disabled = !options || Boolean(busy);
-    el('generate').textContent = busy === 'weigh' ? '生成中…' : '生成称量单';
+    el('generate').textContent = busy === 'weigh' ? '生成中' : '生成称量单';
     el('model').disabled = !options?.models.length || optionsState !== 'ready';
     el('predict').disabled = !modelReady || !sheet || Boolean(busy);
-    el('predict').textContent = busy === 'predict' ? '预测中…' : '预测各份 Tc';
+    el('predict').textContent = busy === 'predict' ? '预测中' : '预测各份 Tc';
     el('export').disabled = !sheet?.selected.size || Boolean(busy) || (Boolean(sheet.prediction) && !modelReady);
   }
   function updateTotal() {
@@ -36,7 +36,8 @@ const RecipePlanner = (() => {
     const complete = components.every(c => c.element && c.percent !== '');
     const inRange = components.every(c => Number(c.percent) >= 0 && Number(c.percent) <= 100);
     const valid = complete && inRange && near100(total);
-    const hint = !complete ? ' · 请补齐组分' : !inRange ? ' · 各项须在 0–100 之间' : !valid ? ' · 应为 100' : '';
+    const hint = !complete ? ' · 请补齐组分' : !inRange ? ' · 各项须在 0–100 之间' : !valid
+      ? ` · ${total < 100 ? '还差' : '超出'} ${fmt(Math.abs(100 - total), 8)} 个百分点` : '';
     note('total', `合计 ${fmt(total, 12)} ${basis}%${hint}`, !valid);
   }
   function option(value, label, selected = false, disabled = false) {
@@ -65,9 +66,10 @@ const RecipePlanner = (() => {
     el('stock-example').hidden = el('stock-definition').disabled = !stock;
     el('target-definition-field').hidden = el('target-definition').disabled = !quick;
     showDefinitionKinds();
+    el('stock-policy-hint').hidden = !stock || quick;
     el('stock-policy-hint').textContent = el('stock-policy').value === 'outside'
-      ? '只添加母体中没有的纯元素。母体元素间的目标比例不符时，基准报错，对照份跳过。'
-      : '在用完母体并满足目标配比的前提下，取另加纯元素总质量最少的方案。';
+      ? '只补母体外元素时，母体内元素比例必须符合目标；不符的梯度份将跳过。'
+      : '最少补料：用完母体并达到目标配比，另加纯元素总质量最少。';
   }
   function fixedChoices(symbols) {
     const select = el('fixed-element'), previous = select.value;
@@ -308,7 +310,7 @@ const RecipePlanner = (() => {
     check(massSkips === plan.skipped_mass);
   }
 
-  function checkPlan(plan, request, original) {
+  function checkPlan(plan, request, original, supported = options?.elements) {
     const {basis, target_formula, target_mass_ratio, sweep, fixed_component: fixed, fixed_stock: stock, model_key} = request;
     const sides = sweep?.each_side ?? 0;
     check(plan?.basis === basis && plan.sample_mass_g === (request.sample_mass_g ?? null));
@@ -320,7 +322,7 @@ const RecipePlanner = (() => {
       // The service converts both forms to an elemental target; use that same target for the rest of the checks.
       const base = Array.isArray(plan.rows) && plan.rows.find(r => r?.offset === 0);
       check(Array.isArray(base?.components) && base.components.length >= 2 && base.components.length <= 6);
-      check(base.components.every(c => options.elements.includes(c?.element) && c[`${basis}_pct`] > 0));
+      check(base.components.every(c => /^[A-Z][a-z]?$/.test(c?.element) && (!supported || supported.includes(c.element)) && c[`${basis}_pct`] > 0));
       parts = base.components.map(c => ({ element: c.element, percent: c[`${basis}_pct`] }));
       check(new Set(parts.map(p => p.element)).size === parts.length);
       if (target_mass_ratio) {
@@ -399,13 +401,14 @@ const RecipePlanner = (() => {
     controls();
   }
   function renderSheet() {
+    WeighReview.park(); // The same live editor travels with its row, including uncommitted keyboard input.
     WeighReview.setSheet(sheet);
+    RecipeWorkflow.setSheet(sheet);
     const plan = sheet && (sheet.prediction || sheet.base);
     if (referencedPlan !== plan && typeof RecipeReference !== 'undefined') {
       referencedPlan = plan;
       RecipeReference.setPlan(plan);
     }
-    el('empty').hidden = Boolean(plan);
     el('result').hidden = !plan;
     el('jump').hidden = !plan;
     if (!plan) {
@@ -445,17 +448,18 @@ const RecipePlanner = (() => {
       const reading = !plan.model ? '' : `<small>预测 Tc：${fmt(tc)} K</small><small>ΔTc：${signed(tc - baseTc)} K</small>`;
       const portion = `<td rowspan="${span}" class="recipe-check"><label><input id="recipe-pick-${r.offset}" type="checkbox" data-recipe-offset="${r.offset}" aria-label="选择 ${code} ${delta}"${sheet.selected.has(r.offset) ? ' checked' : ''}></label></td>
         <th scope="rowgroup" rowspan="${span}" class="recipe-portion">${code}<small>${delta}</small>${dose}${total}${reading}</th>`;
-      return `<tbody${r.offset === 0 ? ' class="recipe-baseline"' : ''}>${r.components.map((c, j) => `<tr>${j === 0 ? portion : ''}<th scope="row">${escapeHtml(c.element)}</th><td>${fmt(c.wt_pct)}</td><td>${fmt(c.at_pct)}</td><td>${fmt(c.mass_g)}</td>${stock ? `<td>${fmt(c.add_g)}</td>` : ''}</tr>`).join('')}</tbody>`;
+      const task = `<tr><td colspan="${stock ? 7 : 6}" class="recipe-task-cell"><div id="recipe-task-${r.offset}"></div><p class="recipe-precision" id="recipe-precision-${r.offset}" hidden></p><div id="recipe-review-slot-${r.offset}"></div></td></tr>`;
+      return `<tbody${r.offset === 0 ? ' class="recipe-baseline"' : ''}>${r.components.map((c, j) => `<tr>${j === 0 ? portion : ''}<th scope="row">${escapeHtml(c.element)}</th><td>${fmt(c.wt_pct)}</td><td>${fmt(c.at_pct)}</td><td>${fmt(c.mass_g)}</td>${stock ? `<td>${fmt(c.add_g)}</td>` : ''}</tr>`).join('')}${task}</tbody>`;
     });
     const caption = stock ? '每份只称一次固定原料，再按末列补加纯元素。最终元素量仅供核对，不是另称克数。' : '各份相对基准的变化（百分点）、质量百分比、原子百分比和各元素称量克数';
     const grams = stock ? '<th scope="col">最终元素量（g）</th><th scope="col">另称纯元素（g）</th>' : '<th scope="col">称量（g）</th>';
     el('table').innerHTML = `<caption class="${stock ? 'recipe-stock-caption' : 'recipe-sr-only'}">${caption}</caption><thead><tr><th scope="col" class="recipe-check"><label><input type="checkbox" id="recipe-select-all" aria-label="全选或取消选择所有份"></label></th><th scope="col" class="recipe-portion">样号 / 变化</th><th scope="col">元素</th><th scope="col">wt%</th><th scope="col">at%</th>${grams}</tr></thead>${groups.join('')}`;
-    selection();
+    RecipeWorkflow.renderRows(); WeighReview.dock(); selection();
   }
-  function changed(message = '配方已更改，请重新生成称量单。') {
+  function changed(message = '配方草稿未保存，请重新生成称量单。') {
     const hadReviews = WeighReview.hasWork();
     ++jobId; busy = ''; sheet = null; edited = true; autoWeigh = false;
-    note('status', message + (hadReviews ? ' 上一单的实称复核已清空。' : ''));
+    note('status', message + (hadReviews ? ' 上一单的实称与曲线记录已清空。' : ''));
     note('prediction-status', '');
     renderSheet();
   }
@@ -475,8 +479,7 @@ const RecipePlanner = (() => {
       const base = plan.rows.find(r => r.offset === 0);
       basis = el('basis').value = plan.basis; source = null;
       components = base.components.map(c => ({ element: c.element, percent: c[`${basis}_pct`] }));
-      el('source').textContent = `起点：${goal}`;
-      el('source-detail').textContent = `已将目标组成换算为${unit[basis]}。`;
+      showSource(goal, `已将目标组成换算为${unit[basis]}。`);
       el('sweep').checked = false; renderComponents(); // Keep the manual policy; quick requests always use minimum.
       hint = `已填入 ${goal} 的${unit[basis]}，可调整目标或开启梯度。`;
     } else if (manual && manualTargetEdited) hint = '已恢复原来的百分比草稿与梯度设置。';
@@ -497,7 +500,7 @@ const RecipePlanner = (() => {
     busy = kind; autoWeigh = false;
     if (predict) sheet.prediction = null;
     else { sheet = null; note('prediction-status', ''); }
-    note(status, predict ? '正在用所选模型预测各份 Tc…' : convert ? `正在换算为${unit[nextBasis]}…` : '正在生成称量单…');
+    note(status, predict ? '正在用所选模型预测各份 Tc' : convert ? `正在换算为${unit[nextBasis]}` : '正在生成称量单');
     renderSheet();
     try {
       const request = predict ? { ...sheet.request, model_key: el('model').value } : payload(!convert);
@@ -518,8 +521,8 @@ const RecipePlanner = (() => {
         note(status, '预测已完成。');
       } else {
         sheet = { request, source: request.target_formula || request.target_mass_ratio ? null : source, base: data, prediction: null,
-          selected: new Set(data.rows.map(r => r.offset)), reviews: new Map() };
-        note(status, '称量单已生成。');
+          selected: new Set(data.rows.map(r => r.offset)), reviews: new Map(), curves: new Map() };
+        note(status, focusResult ? '称量单已生成。' : '');
         if (focusResult && $('section-recipes').classList.contains('active')) el('sheet-heading').focus();
       }
     } catch (error) {
@@ -540,11 +543,15 @@ const RecipePlanner = (() => {
     }
   }
 
-  function replace(parts, nextBasis, origin, title, reference, sweep, stock = null) {
-    changed('已载入起点配方。');
-    components = parts; basis = el('basis').value = nextBasis; source = origin;
-    el('source').textContent = `起点：${title}`;
+  function showSource(title, reference, preset = '') {
+    for (const name of ['ga-in', 'ga-in-sn']) el(`example-${name}`).setAttribute('aria-pressed', String(name === preset));
+    el('source').textContent = preset ? '' : `起点：${title}`;
     el('source-detail').textContent = reference;
+  }
+  function replace(parts, nextBasis, origin, title, reference, sweep, {stock = null, preset = ''} = {}) {
+    changed('');
+    components = parts; basis = el('basis').value = nextBasis; source = origin;
+    showSource(title, reference, preset);
     el('mass-mode').value = stock ? 'stock' : 'total'; el('mass').value = '10';
     el('fixed-element').value = el('fixed-mass').value = '';
     el('stock-policy').value = 'minimum'; el('stock-mass').value = stock?.mass_g ?? '';
@@ -556,14 +563,14 @@ const RecipePlanner = (() => {
     renderComponents(parts[1].element, parts[0].element);
     controls();
   }
-  const mayDiscardReviews = () => !WeighReview.hasWork() || confirm('此操作会清空当前称量单、所有实称记录及未保存的输入。需要保留时请取消并导出 CSV。确定继续？');
+  const mayDiscardReviews = () => !WeighReview.hasWork() || confirm('此操作会清空当前称量单、实称、曲线及未记入的输入。如需保留，请取消，先记入本份并保存整批文件。确定继续？');
   const mayReplace = () => WeighReview.hasWork() ? mayDiscardReviews() : !edited || confirm('当前配方草稿已经编辑。确定用新起点替换草稿和称量单吗？');
   function preset(paper) {
     if (!mayReplace()) return;
     const parts = paper ? [['Ga', 67], ['In', 20.5], ['Sn', 12.5]] : [['Ga', 75], ['In', 25]];
     const reference = paper ? '研究配比 Ga / In / Sn = 67 / 20.5 / 12.5 wt%（JMaterSci_2025_60/data/inputs/alloy_prediction.csv 第 2 行）。' : 'Ga / In = 75 / 25 wt%，每份 10 g。此配比为称量算例。';
     replace(parts.map(([element, percent]) => ({ element, percent })), 'wt', paper ? 'paper-ga-in-sn' : null,
-      paper ? 'Ga–In–Sn 研究配比' : 'Ga–In 算例', reference, true);
+      paper ? 'Ga–In–Sn 研究配比' : 'Ga–In 算例', reference, true, {preset: paper ? 'ga-in-sn' : 'ga-in'});
     if (options) return run('weigh');
   }
   function stockExample() {
@@ -571,7 +578,7 @@ const RecipePlanner = (() => {
     replace([{element: 'Ga', percent: 60}, {element: 'In', percent: 20}, {element: 'Sn', percent: 20}],
       'wt', null, 'Ga–In 母体补 Sn 算例',
       '每份使用 8 g 的 Ga:In=3:1 母体，另加 2 g 纯 Sn，得到 10 g Ga:In:Sn=60:20:20 的目标配方（均为质量比）。',
-      false, {mass_g: 8, definition: 'Ga:In=3:1', target: 'Ga:In:Sn=60:20:20'});
+      false, {stock: {mass_g: 8, definition: 'Ga:In=3:1', target: 'Ga:In:Sn=60:20:20'}});
     if (options) return run('weigh');
   }
   function fromSample(sample) {
@@ -595,11 +602,34 @@ const RecipePlanner = (() => {
     return true;
   }
 
+  // Resume only the archived nominal request and recorded work, never a model or an in-flight job.
+  function restoreBatch(next) {
+    const q = next.request, stock = q.fixed_stock, fixed = q.fixed_component;
+    ++jobId; busy = ''; autoWeigh = false; edited = false;
+    sheet = next; source = next.source; basis = el('basis').value = q.basis;
+    const baseline = next.base.rows.find(r => r.offset === 0);
+    components = q.components ? q.components.map(c => ({...c})) : baseline.components.map(c => ({element: c.element, percent: c[`${basis}_pct`]}));
+    const definition = s => s.basis === 'formula' ? s.formula : RecipeSheet.ratioText(s.components);
+    el('mass-mode').value = stock ? 'stock' : fixed ? 'component' : 'total';
+    el('mass').value = q.sample_mass_g ?? '10'; el('fixed-mass').value = fixed?.mass_g ?? '';
+    el('stock-mass').value = stock?.mass_g ?? ''; el('stock-definition').value = stock ? definition(stock) : '';
+    el('stock-policy').value = stock?.policy ?? 'minimum';
+    el('target-definition').value = q.target_formula ?? (q.target_mass_ratio ? RecipeSheet.ratioText(q.target_mass_ratio) : '');
+    el('manual-target').checked = Boolean(stock && q.components); manualTargetEdited = Boolean(q.components);
+    el('sweep').checked = Boolean(q.sweep); el('step').value = q.sweep?.step ?? '2'; el('each-side').value = q.sweep?.each_side ?? '1';
+    const origin = Number.isInteger(source) ? `样本馆第 ${source} 行` : source === 'paper-ga-in-sn' ? 'Ga–In–Sn 研究配比' : '本地批次';
+    showSource(origin, '配比和质量条件来自已打开的批次文件。');
+    showMassFields(); renderComponents(q.sweep?.vary, q.sweep?.balance);
+    el('fixed-element').value = fixed?.element ?? '';
+    note('status', '已恢复称量单，可从样品行继续操作。'); note('prediction-status', '');
+    renderSheet();
+  }
+
   async function open() {
     init();
     const id = ++optionsId;
     optionsState = 'loading'; el('retry-options').hidden = true;
-    note('options-status', '正在读取元素和本地模型…'); controls();
+    note('options-status', '正在读取元素和本地模型'); controls();
     try {
       const next = await fetchJson('/api/recipes/options');
       if (id !== optionsId) return;
@@ -616,7 +646,7 @@ const RecipePlanner = (() => {
         // In quick mode only the resolved target matters; the hidden percentage draft may be unrelated.
         const symbols = quickStock() ? (sheet?.base.elements ?? []) : components.map(c => c.element);
         if (symbols.some(e => e && !next.elements.includes(e))) {
-          if (WeighReview.hasWork()) note('status', '有元素不在新的称量选项中；已保留原称量单和实称复核，请先导出再修改。');
+          if (WeighReview.hasWork() || RecipeWorkflow.hasFile()) note('status', '有元素不在新的称量选项中；已保留原称量单和实称复核，请先保存批次再修改。');
           else changed('有元素不在当前称量选项中，请重新选择。');
         }
       }
@@ -637,7 +667,10 @@ const RecipePlanner = (() => {
   function init() {
     if (initialized) return;
     initialized = true;
-    WeighReview.init(selection);
+    WeighReview.init(offset => { RecipeWorkflow.changed(offset); selection(); }, RecipeWorkflow.fileStatus);
+    RecipeWorkflow.init({checkPlan: (plan, request) => checkPlan(plan, request, null, null), restore: restoreBatch,
+      mayOpen: () => !(WeighReview.isDirty() || RecipeWorkflow.hasChanges() || (edited && !RecipeWorkflow.hasFile())) ||
+        confirm('打开批次会替换当前配方和未导出的修改。需要保留时请取消并先保存本批。确定打开？')});
     el('unlock').addEventListener('click', () => {
       if (!el('editor-fields').disabled || !mayDiscardReviews()) return;
       changed('已解锁基准配方，请修改后重新生成称量单。');
@@ -705,14 +738,14 @@ const RecipePlanner = (() => {
         const offset = Number(target.dataset.recipeOffset);
         if (target.checked) sheet.selected.add(offset); else sheet.selected.delete(offset);
       } else return;
-      selection();
+      RecipeWorkflow.selectionChanged(); selection();
     });
     el('export').addEventListener('click', () => {
       if (!sheet || el('export').disabled || !WeighReview.readyToExport(sheet.selected)) return;
       const plan = sheet.prediction || sheet.base;
       const offsets = plan.rows.filter(r => sheet.selected.has(r.offset)).map(r => r.offset);
       try {
-        const csv = RecipeSheet.toCsv(plan, offsets, sheet.source, sheet.reviews);
+        const csv = RecipeSheet.toCsv(plan, offsets, sheet.source, sheet.reviews, sheet.curves);
         downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), 'LMSC_recipe_sheet.csv');
       } catch (error) { toast(`无法导出称量单：${error.message}`, 'error'); }
     });

@@ -1,27 +1,8 @@
-/* The atlas uses the workspace's native controls and theme; the cover is decorative. */
-.atlas-cover {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  border-radius: var(--radius);
-  background: linear-gradient(115deg, #12343f, #155358);
-  color: #f4fbfa;
+/* Give the catalogue the full row until there are records to compare. */
+.atlas-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 24px; }
+@media (min-width: 1121px) {
+  .atlas-layout:has(> .atlas-board:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(240px, 28%); }
 }
-.atlas-cover::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background: url("atlas-grid.svg") right -28px center / auto 110% no-repeat;
-  mask-image: linear-gradient(to right, transparent 35%, #000 90%);
-}
-.atlas-masthead p { color: #d0e7e6; }
-.atlas-masthead { padding: 24px 30px; margin-bottom: 20px; }
-.atlas-masthead h2 { font-size: clamp(1.7rem, 3vw, 2.25rem); line-height: 1.3; margin: 8px 0; }
-.atlas-masthead p { max-width: 76%; }
-
-.atlas-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 28%); align-items: start; gap: 24px; }
 .atlas-catalog { min-width: 0; }
 .atlas-filter { margin-bottom: 24px; padding: clamp(18px, 2vw, 24px); }
 .atlas-filter-fields { display: grid; grid-template-columns: minmax(115px, 1fr) minmax(82px, .55fr) auto; align-items: end; gap: 12px; }
@@ -47,10 +28,10 @@
 #sample-results-title { scroll-margin-top: 96px; }
 #sample-cards[aria-busy="true"] { opacity: .6; }
 .atlas-results-head p { color: var(--muted); font-size: .9rem; margin-top: 4px; }
+#sample-status[data-error="true"] { color: var(--danger); }
 .atlas-board-link { display: none; }
 .atlas-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); align-items: start; gap: 16px; }
-.atlas-card, .atlas-empty { padding: clamp(18px, 2vw, 24px); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
-.atlas-card { min-width: 0; }
+.atlas-card { min-width: 0; padding: clamp(18px, 2vw, 24px); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
 .atlas-card.is-picked { border-color: var(--primary); }
 .atlas-formula, .atlas-comparison-head strong { overflow-wrap: anywhere; font-family: ui-monospace, monospace; }
 .atlas-formula { font-size: clamp(1.25rem, 1.8vw, 1.5rem); line-height: 1.45; }
@@ -72,15 +53,12 @@
 .atlas-card-actions { margin-top: 8px; display: flex; align-items: stretch; flex-wrap: wrap; gap: 8px 12px; }
 .atlas-card-actions button { min-height: 40px; font-size: .9rem; }
 .atlas-pick { flex: 1; padding: 7px 12px; }
-.atlas-empty { grid-column: 1 / -1; text-align: center; padding: 24px; }
-.atlas-empty p, .atlas-board-empty { font-size: .95rem; color: var(--muted); line-height: 1.65; }
-.atlas-empty p { margin: 8px 0; }
+.atlas-recovery { justify-self: start; min-height: 40px; }
 
 .atlas-board { position: sticky; top: 96px; min-width: 0; padding: clamp(18px, 2vw, 24px); margin: 0; scroll-margin-block: 90px 16px; }
 .atlas-board-head { margin-bottom: 12px; }
 .atlas-counter { color: var(--muted); font-variant-numeric: tabular-nums; font-size: .9rem; white-space: nowrap; }
 .atlas-board-actions { display: grid; gap: 10px; margin-top: 20px; }
-.atlas-board-actions:not(:has(button:enabled)) { display: none; }
 .atlas-board-actions .btn, .atlas-board-actions .text-button { min-height: 40px; font-size: .9rem; }
 .atlas-board-actions .context-help { margin: 0; }
 .atlas-comparison { margin: 16px 0; }
@@ -92,14 +70,10 @@
 .atlas-scale i { background: var(--primary); }
 #sample-summary { font-size: .9rem; }
 @media (max-width: 1120px) {
-  .atlas-layout { grid-template-columns: 1fr; }
   .atlas-board { position: static; }
   .atlas-board-link { display: inline-block; }
 }
 @media (max-width: 600px) {
-  .atlas-masthead { padding: 20px; }
-  .atlas-masthead p { max-width: none; }
-  .atlas-cover::before { opacity: .45; }
   .atlas-filter-fields { grid-template-columns: minmax(0, 1fr) minmax(98px, .55fr); }
   .atlas-filter-fields .btn { grid-column: 1 / -1; }
 }

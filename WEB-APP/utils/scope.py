@@ -1,4 +1,5 @@
 """Composition scope shared with LM-based-SC's frozen modeling dataset."""
+import math
 import re
 
 ELEMENTS = frozenset((
@@ -28,13 +29,13 @@ def parse_scoped_formula(formula, allow_zero=False, unrestricted=False):
         if not unrestricted and element in {"O", "H"}:
             raise ValueError("当前体系不包含 O 或 H")
         if element not in (ALL_ELEMENTS if unrestricted else ELEMENTS):
-            raise ValueError(f"元素 {element} 不在当前 81 元素建模范围内")
+            raise ValueError(f"未知元素符号：{element}" if unrestricted else f"元素 {element} 不在当前 81 元素建模范围内")
         value = float(number) if number else 1.0
-        if value == 0 and allow_zero:
+        if value == 0 and allow_zero and not re.search(r"[1-9]", number):
             pos = match.end()
             continue
-        if value <= 0:
-            raise ValueError("元素配比必须大于零")
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("元素配比须为可表示的正数，请同比缩放或检查下标")
         amounts[element] = amounts.get(element, 0.0) + value
         pos = match.end()
     if not amounts or pos != len(text):
@@ -42,4 +43,9 @@ def parse_scoped_formula(formula, allow_zero=False, unrestricted=False):
     if not unrestricted and not METALS.intersection(amounts):
         raise ValueError("当前体系至少需要包含一种金属元素")
     total = sum(amounts.values())
-    return {element: value / total for element, value in amounts.items()}
+    if not math.isfinite(total):
+        raise ValueError("配比总和超出可表示范围，请同比缩小各元素下标")
+    fractions = {element: value / total for element, value in amounts.items()}
+    if any(f == 0 for f in fractions.values()):
+        raise ValueError("有非零元素的原子分数超出可表示范围，请检查配比")
+    return fractions

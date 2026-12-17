@@ -91,9 +91,23 @@ def test_same_run_metadata_can_supply_missing_or_unreadable_metrics(tmp_path, mo
     assert report["score"] == 56.9 and report["level"] == "中"
 
 
+def test_comparison_preserves_explicitly_undefined_r2_without_borrowing_other_models(tmp_path, model_dir):
+    meta = {"model_key": LEGACY, "display_name": "series", "dataset": {"name": "series"},
+            "validation": {"mode": "composition"}, "metrics": {"R2": None, "MAE": 0}}
+    _save(model_dir, f"{LEGACY}_metadata.json", meta)
+    entry = ModelService.get_metadata(LEGACY, str(tmp_path))
+    assert entry["metrics"] == {"R2": None, "MAE": 0} and entry["name"] == "series"
+    _save(model_dir, f"{LEGACY}_metrics.json", {"R2": 0})
+    assert ModelService.get_metadata(LEGACY, str(tmp_path))["metrics"]["R2"] == 0
+    _save(model_dir, f"{LEGACY}_metadata.json", {**meta, "model_key": "other"})
+    entry, = ModelService.list_enriched(str(tmp_path))
+    assert entry["metrics"] == {"R2": 0} and entry["dataset"] == entry["validation"] == {}
+    assert entry["name"] != "series" and ModelService.active() is None
+
+
 def test_primary_metrics_override_metadata_individually_including_zero(model_dir):
     _save(model_dir, f"{LEGACY}_metadata.json", {"metrics": {"R2": -0.15, "RMSE": 2.3, "MARE": 0.01}})
-    _save(model_dir, f"{LEGACY}_metrics.json", {"R2": 0, "RMSE": "NaN", "SMAPE": "0.25"})
+    _save(model_dir, f"{LEGACY}_metrics.json", {"R2": 0, "RMSE": "NaN", "SMAPE": "0.25", "group_MAE": -1})
     assert ModelService._load_metrics(str(model_dir), LEGACY) == {"R2": 0.0, "RMSE": 2.3, "MARE": 0.01, "SMAPE": 0.25}
 
 

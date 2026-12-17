@@ -1,0 +1,40 @@
+<dialog id="recipe-trend-dialog" class="batch-analysis-dialog" aria-labelledby="recipe-trend-title" closedby="any">
+  <div class="dialog-toolbar">
+    <h2 id="recipe-trend-title">配比–Tc50 趋势</h2>
+    <button type="button" id="recipe-trend-close" class="btn btn-secondary btn-sm" autofocus>关闭</button>
+  </div>
+  <div class="trend-controls">
+    <div class="form-group">
+      <label for="recipe-trend-element">横轴元素</label>
+      <select id="recipe-trend-element"></select>
+    </div>
+    <div class="form-group">
+      <label for="recipe-trend-basis">实称投料基准</label>
+      <select id="recipe-trend-basis"><option value="wt">质量（wt.%）</option><option value="at">原子（at.%）</option></select>
+    </div>
+    <div id="recipe-trend-dir-field" class="form-group" hidden>
+      <label for="recipe-trend-direction">扫温方向</label>
+      <select id="recipe-trend-direction"><option value="all">全部</option><option value="warming">升温</option><option value="cooling">降温</option></select>
+    </div>
+  </div>
+  <p id="recipe-trend-status" role="status" aria-atomic="true"></p>
+  <div id="recipe-trend-result" hidden>
+    <div class="trend-summary-line">
+      <p id="recipe-trend-summary" role="status" aria-atomic="true"></p>
+      <button type="button" id="recipe-trend-export" class="btn btn-secondary btn-sm" disabled>导出趋势 CSV</button>
+    </div>
+    <div id="recipe-trend-plot"></div>
+    <p id="recipe-trend-plot-note" role="status"></p>
+    <p id="recipe-trend-notice"></p>
+    <details id="recipe-trend-details" class="context-help">
+      <summary id="recipe-trend-details-title">逐次测量</summary>
+      <div class="recipe-table-scroll" tabindex="0" role="region" aria-label="逐次测量明细，可横向滚动">
+        <table class="trend-table">
+          <caption>实称含量按投料折算，不是成品成分测定。</caption>
+          <thead><tr><th scope="col">样品 / 测量</th><th scope="col" id="recipe-trend-actual-col">实称</th><th scope="col" id="recipe-trend-target-col">目标</th><th scope="col">Tc50（K）</th><th scope="col">扫温 / 参考窗（K）</th><th scope="col">来源</th></tr></thead>
+          <tbody id="recipe-trend-rows"></tbody>
+        </table>
+      </div>
+    </details>
+  </div>
+</dialog>

@@ -20,27 +20,41 @@ function stockSheet() {
 }
 
 function bench() {
-  const nodes = new Map(), dynamic = [], heading = {}, network = [];
+  const nodes = new Map(), dynamic = [], heading = {}, network = [], recordChanges = [], draftChanges = [];
+  const document = {getElementById: id => nodes.get(id), activeElement: null, addEventListener() {}};
   const node = id => ({id, events: {}, dataset: {}, _value: '', validity: {valid: true, badInput: false},
-    get value() { return this._value; }, set value(v) { this._value = String(v); },
-    focus() { this.focused = true; }, addEventListener(type, fn) { this.events[type] = fn; }});
+    get value() { return this._value; },
+    set value(v) { this._value = String(v); this.validity = {valid: true, badInput: false}; },
+    contains(child) { for (let p = child; p; p = p.parentElement) if (p === this) return true; return false; },
+    appendChild(child) {
+      if (child.contains(document.activeElement)) document.activeElement = null; // Reparenting can blur a real input.
+      child.parentElement = this; return child;
+    },
+    focus() { document.activeElement = this; }, addEventListener(type, fn) { this.events[type] = fn; }});
   for (const [, id] of file('templates/recipe_planner.html').matchAll(/\bid="(recipe-[\w-]+)"/g)) nodes.set(id, node(id));
   const el = name => nodes.get(`recipe-review-${name}`);
+  const mount = name => { const n = node(`recipe-review-${name}`); nodes.set(n.id, n); return n; };
+  const details = nodes.get('recipe-review'), home = el('home');
+  home.appendChild(details);
+  for (const name of ['specimen', 'form']) details.appendChild(el(name));
+  for (const name of ['masses', 'experiment', 'tc', 'note', 'save', 'reset', 'delete']) el('form').appendChild(el(name));
   el('comparison').parentElement = {tHead: {rows: [{cells: [{}, heading]}]}};
   let markup;
   Object.defineProperty(el('masses'), 'innerHTML', {get() { return markup; }, set(html) {
     markup = html;
     for (const id of dynamic.splice(0)) nodes.delete(id);
-    for (const [, id] of html.matchAll(/<input\b[^>]*\bid="([^"]+)"/g)) { dynamic.push(id); nodes.set(id, node(id)); }
+    for (const [, id] of html.matchAll(/<input\b[^>]*\bid="([^"]+)"/g)) { dynamic.push(id); nodes.set(id, el('masses').appendChild(node(id))); }
   }});
-  const ctx = vm.createContext({document: {getElementById: id => nodes.get(id), addEventListener() {}},
-    confirm: () => true, fetch: (...args) => { network.push(args); throw Error('unexpected network call'); }});
+  const ctx = vm.createContext({document, confirm: () => true, fetch: (...args) => { network.push(args); throw Error('unexpected network call'); }});
   for (const script of ['app.js', 'recipe-sheet.js', 'weigh-review.js']) vm.runInContext(file(`static/${script}`), ctx);
   const view = vm.runInContext('WeighReview', ctx), sheet = stockSheet();
-  view.init(() => {}); view.setSheet(sheet);
+  const renderSlots = () => sheet.base.rows.forEach(r => mount(`slot-${r.offset}`));
+  renderSlots();
+  view.init(offset => recordChanges.push(offset), () => draftChanges.push(view.isDirty())); view.setSheet(sheet);
   const fire = (name, event) => el(name).events[event]({preventDefault() {}});
   const field = (name, value) => { el(name).value = value; fire('form', 'input'); };
-  return {el, nodes, dynamic, heading, network, field, fire, sheet, view, save: () => fire('form', 'submit'),
+  return {el, nodes, dynamic, heading, network, field, fire, sheet, view, details, home, document, renderSlots, recordChanges, draftChanges,
+    save: () => fire('form', 'submit'),
     csv: () => vm.runInContext('RecipeSheet', ctx).toCsv(sheet.base, sheet.selected, null, sheet.reviews)};
 }
 
@@ -48,11 +62,13 @@ test('stock review prompts once for the stock and once per PURE addition, never 
   const w = bench();
   assert.deepEqual(w.dynamic, ['recipe-review-stock-mass', ...w.sheet.base.elements.map(e => `recipe-review-mass-${e}`)]);
   const html = w.el('masses').innerHTML;
+  assert.match(w.el('feed-hint').textContent, /每份只称一次.*只填补加纯料.*未知质量留空.*未投入才填 0/);
+  assert.doesNotMatch(html, /填 0/); // One warning for the group, not an instruction under every input.
   for (const id of w.dynamic) {
     assert.equal(w.nodes.get(id).value, '');
     assert.ok(html.includes(`<label for="${id}">`)); assert.match(html, new RegExp(`<input id="${id}"[^>]+required>`));
   }
-  assert.match(html, /固定原料实称（g）<small>目标 8 g/); assert.match(html, /Ga 纯料实际补加量（g）<small>目标 0 g；未补加填 0/);
+  assert.match(html, /固定原料实称（g）<small>目标 8 g/); assert.match(html, /Ga 纯料实际补加量（g）<small>目标 0 g</);
   assert.match(html, /Sn 纯料实际补加量（g）<small>目标 2 g/);
   w.save(); assert.match(w.el('status').textContent, /固定原料.*非负/); assert.equal(w.sheet.reviews.size, 0);
   w.field('stock-mass', '7.8'); w.field('mass-Sn', '2.2'); w.save(); assert.match(w.el('status').textContent, /Ga.*补加/);
@@ -93,5 +109,67 @@ test('a stock-only draft locks the recipe including silent edits, but export of 
   const next = stockSheet(); delete next.base.fixed_stock; next.base.sample_mass_g = 10;
   w.view.setSheet(next); assert.equal(w.el('stock-mass'), undefined); assert.equal(w.heading.textContent, '质量（g）');
   assert.equal(w.el('mass-Ga').value, ''); assert.match(w.el('masses').innerHTML, /Ga 实称（g）<small>目标 6 g/);
+  w.view.edit(0); assert.equal(w.document.activeElement, w.el('mass-Ga'));
   assert.deepEqual(w.network, []);
+});
+
+test('a row action opens the matching specimen without checking it; both row and keyboard switches respect a silent draft', () => {
+  const w = bench(), {view, details, home, el, document} = w;
+  view.park(); w.renderSlots(); view.dock(); assert.equal(details.parentElement, home); // No row-local edit yet.
+  w.sheet.selected.delete(1);
+  assert.equal(view.edit(1), true); assert.equal(el('specimen').value, '1'); assert.equal(details.open, true);
+  assert.equal(details.parentElement, el('slot-1')); assert.equal(document.activeElement, el('stock-mass'));
+  assert.equal(w.sheet.selected.has(1), false);
+
+  const input = el('stock-mass'); input.value = '7.94'; // Autofill without an input event.
+  assert.equal(view.isDirty(), true); details.open = false;
+  assert.equal(view.edit(0), false); assert.equal(details.open, true); assert.equal(details.parentElement, el('slot-1'));
+  assert.match(el('status').textContent, /先记入本批或撤销修改/); assert.equal(el('specimen').value, '1');
+  el('specimen').value = '0'; w.fire('specimen', 'change'); assert.equal(el('specimen').value, '1');
+  assert.equal(document.activeElement, el('specimen')); assert.equal(details.parentElement, el('slot-1'));
+  assert.equal(view.edit(1), true); assert.equal(el('stock-mass'), input); assert.equal(input.value, '7.94');
+  assert.equal(w.sheet.reviews.size, 0); assert.deepEqual(w.recordChanges, []);
+
+  w.fire('reset', 'click'); el('specimen').value = '0'; w.fire('specimen', 'change');
+  assert.equal(details.parentElement, el('slot-0')); assert.equal(document.activeElement, el('specimen')); // Arrow keys still work.
+  assert.equal(el('stock-mass').value, ''); assert.equal(view.isDirty(), false);
+});
+
+test('park and dock carry the same form, raw/invalid inputs and focus through table replacement, but not into a new sheet', () => {
+  const w = bench(), {view, details, home, el, document} = w;
+  view.edit(1); w.field('stock-mass', '7.900');
+  const oldSlot = el('slot-1'), form = el('form'), stock = el('stock-mass'), incomplete = el('mass-Ga');
+  incomplete.validity = {valid: false, badInput: true}; incomplete.focus();
+  view.park(); assert.equal(details.parentElement, home); view.park(); // Idempotent before a redraw.
+  w.renderSlots(); view.setSheet(w.sheet); view.dock();
+  assert.notEqual(el('slot-1'), oldSlot); assert.equal(details.parentElement, el('slot-1')); assert.equal(details.open, true);
+  assert.equal(el('form'), form); assert.equal(el('stock-mass'), stock); assert.equal(stock.value, '7.900');
+  assert.equal(el('mass-Ga'), incomplete); assert.equal(incomplete.validity.badInput, true); assert.equal(document.activeElement, incomplete);
+  w.save(); assert.equal(w.sheet.reviews.size, 0); assert.match(el('status').textContent, /Ga.*非负/);
+  const unlock = w.nodes.get('recipe-unlock'); unlock.focus(); view.park(); w.renderSlots(); view.dock();
+  assert.equal(document.activeElement, unlock); // Background refresh does not steal outside focus.
+  view.setSheet(null); view.dock(); assert.equal(details.parentElement, home); assert.equal(details.open, false);
+  view.setSheet(stockSheet()); view.dock(); assert.equal(details.parentElement, home); assert.equal(el('stock-mass').value, '');
+});
+
+test('curve-only work locks geometry; draft notifications do not count as record changes, even after a refused save or deletion', () => {
+  const w = bench(), {view, el, sheet, recordChanges, draftChanges} = w, editor = w.nodes.get('recipe-editor-fields');
+  sheet.curves = new Map([[0, {}]]); view.syncLock();
+  assert.equal(editor.disabled, true); assert.equal(view.hasWork(), true); assert.equal(view.isDirty(), false);
+  assert.deepEqual(recordChanges, []); assert.deepEqual(draftChanges, []);
+  view.edit(1); w.field('experiment', 'draft only'); w.save(); assert.deepEqual(recordChanges, []);
+  assert.equal(draftChanges.at(-1), true); w.fire('reset', 'click'); assert.equal(draftChanges.at(-1), false); assert.equal(editor.disabled, true);
+
+  for (const [field, value] of [['stock-mass', '8'], ['mass-Ga', '0.2'], ['mass-In', '0'], ['mass-Sn', '1.8']]) w.field(field, value);
+  w.save(); assert.deepEqual(recordChanges, [1]); assert.equal(draftChanges.at(-1), false);
+  assert.equal(view.isDirty(), false); assert.match(el('status').textContent, /已记入本批/);
+  const committed = sheet.reviews.get(1);
+  w.save(); assert.equal(sheet.reviews.get(1), committed); assert.deepEqual(recordChanges, [1]); // No new unfiled work.
+  el('tc').validity = {valid: false, badInput: true}; // Blank value, but an unfinished native number.
+  assert.equal(view.isDirty(), true); w.fire('delete', 'click');
+  assert.equal(sheet.reviews.get(1), committed); assert.deepEqual(recordChanges, [1]); assert.equal(draftChanges.at(-1), true);
+  w.fire('reset', 'click'); assert.equal(el('tc').validity.badInput, false); assert.equal(draftChanges.at(-1), false);
+  w.fire('delete', 'click'); assert.deepEqual(recordChanges, [1, 1]); assert.equal(sheet.reviews.size, 0);
+  assert.equal(editor.disabled, true); sheet.curves.clear(); view.syncLock();
+  assert.equal(editor.disabled, false); assert.equal(view.hasWork(), false); assert.deepEqual(w.network, []);
 });

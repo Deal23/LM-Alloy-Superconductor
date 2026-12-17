@@ -45,6 +45,65 @@ test('cold model menus keep the ET default without loading it and prioritise an 
   }
 });
 
+test('custom training offers a composition holdout by default and an explicit, slower opt-in comparison', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../app/templates/index.html'), 'utf8');
+  const select = html.match(/<select id="train-validation-mode"[^>]*>[\s\S]*?<\/select>/)[0];
+  assert.match(select, /value="composition" selected>按配方分组留出/);
+  assert.match(select, /value="row">按行随机留出/);
+  assert.doesNotMatch(html.match(/<input[^>]*id="train-auto-tune"[^>]*>/)[0], /\bchecked\b/);
+  assert.match(html, /自动比较树参数（更耗时）/);
+  const help = html.match(/{% call help\('训练说明'\) %}([\s\S]*?){% endcall %}/)[1];
+  for (const id of ['train-validation-hint', 'train-tuning-hint']) assert.ok(help.includes(`id="${id}"`));
+  assert.match(help, /只在训练集内按配方做 3 折比较[^<]*48 棵[^<]*少于 6 组/);
+  const advanced = html.match(/<details[^>]*id="train-tree-options"[^>]*>[\s\S]*?<\/details>/)[0];
+  assert.doesNotMatch(advanced.split('>')[0], /\bopen\b/);
+  for (const id of ['train-estimators', 'train-max-depth', 'train-min-split', 'train-min-leaf']) assert.ok(advanced.includes(`id="${id}"`));
+  const home = fs.readFileSync(path.join(__dirname, '../app/templates/workspace_home.html'), 'utf8');
+  assert.match(home, /<details[^>]*><summary>默认训练设置[\s\S]*?不自动比较树参数/);
+  assert.doesNotMatch(home, /id="train-validation-mode"|id="train-auto-tune"/);
+  assert.match(home, /id="dash-formula" list="formula-examples"/);
+  assert.match(html, /id="predict-input" list="formula-examples"/);
+  const examples = html.match(/<datalist id="formula-examples">[\s\S]*?<\/datalist>/)[0];
+  for (const formula of ['Nb3Sn', 'MgB2', 'Ga0.8In0.2V3', 'Ba0.5In0.5']) assert.ok(examples.includes(`value="${formula}"`));
+});
+
+test('a hidden invalid tree parameter is revealed before submitting training', async () => {
+  const {run, elements} = createContext();
+  run(`const invalid = {focus() { this.focused = true; }, reportValidity() { this.reported = true; }};
+    $('train-tree-options').querySelector = sel => sel === 'input:invalid' ? invalid : null;
+    fetchJson = () => { throw Error('unexpected request'); };`);
+  await run('handleTrain(false)');
+  assert.equal(elements.get('train-tree-options').open, true);
+  assert.equal(run('invalid.focused && invalid.reported'), true);
+  assert.equal(elements.has('train-progress'), false);
+});
+
+test('quick and custom training send their own validation settings to the job endpoint', async () => {
+  const {run, elements} = createContext();
+  run(`const requests = [];
+    $('dash-train-name').value = ' 首页 '; $('train-name').value = ' 自定义 ';
+    $('train-tree-options').querySelector = () => null;
+    $('train-algo').value = 'RF'; $('train-dataset').value = 'mydata'; $('train-estimators').value = '20';
+    $('train-validation-mode').value = 'row'; $('train-auto-tune').checked = true;
+    setTimeout = resolve => resolve(); setLoading = (btn, loading) => { btn.disabled = loading; };
+    renderStatus = refreshStatus = refreshAllModelSelects = loadModels = toast = () => {};
+    fetchJson = async (url, options) => {
+      if (options) { requests.push({url, method: options.method, ...JSON.parse(options.body)}); return {job_id:'demo'}; }
+      return {status:'completed', progress:100, result:{name:'测试', model_key:'demo',
+        validation:{mode:requests.at(-1).validation_mode, overlap_groups:0}, metrics:{group_MAE:1.25}}};
+    };`);
+  await run('handleTrain(true)'); // Even with custom controls set to row + tune.
+  assert.match(elements.get('dash-train-result').textContent, /按配方分组留出.*1\.25 K/);
+  assert.equal(elements.get('dash-train-details').hidden, false);
+  assert.equal(elements.get('dash-train-progress').hidden, true);
+  await run('handleTrain(false)');
+  assert.deepEqual(JSON.parse(run(`JSON.stringify(requests.map(r => [r.url, r.method, r.model_type, r.n_estimators,
+    r.dataset_id, r.display_name, r.validation_mode, r.auto_tune]))`)), [
+    ['/api/training_jobs', 'POST', 'ET', 300, null, '首页', 'composition', false],
+    ['/api/training_jobs', 'POST', 'RF', 20, 'mydata', '自定义', 'row', true],
+  ]);
+});
+
 test('chemical formula input accepts common separators without deduplicating', () => {
   const { run } = createContext();
   assert.equal(run('JSON.stringify(parseBatchInput("MgB2，YBa2Cu3O7;\\nMgB2；Ba0.5In0.5"))'),
@@ -107,6 +166,34 @@ test('missing validation metrics are not rendered as a zero reliability score', 
   assert.match(html, /aria-valuenow="0"/);
 });
 
+test('prediction evidence uses measured training neighbors, distinguishing exact, tiny and unavailable distances', () => {
+  const {run, elements} = createContext();
+  run(`function proximity(details, note) { renderPredictionResult({formula:'Ga', predicted_tc:2,
+    reliability:{score:null, level:'未评估', details, proximity_note:note}}); }`);
+  const body = () => elements.get('predict-result').innerHTML;
+  run(`proximity({training_proximity:92.6, nearest_distance_pp:2.25, neighbor_count:3})`);
+  assert.match(body(), /class="num">92\.6%<\//);
+  assert.match(body(), /class="num">2\.25 个百分点<\//);
+  assert.match(body(), /class="num">3 个<\//);
+  assert.match(body(), /实际用于训练的不同配方/);
+  assert.match(body(), /不是实验成功概率/);
+  assert.doesNotMatch(body(), /role="meter"/); // Similarity is independent of the overall rating.
+  run(`proximity({training_proximity:100, nearest_distance_pp:0, neighbor_count:1})`);
+  assert.match(body(), /class="num">0 个百分点<\//);
+  run(`proximity({training_proximity:100, nearest_distance_pp:0.00000012, neighbor_count:1})`);
+  assert.match(body(), /class="num">1\.20e-7 个百分点<\//);
+  assert.doesNotMatch(body(), /class="num">0 个百分点<\//);
+  run(`proximity({training_proximity:null, nearest_distance_pp:null, neighbor_count:0}, '<old>')`);
+  assert.match(body(), /训练邻近度<\/div><div class="num">未记录/);
+  assert.match(body(), /最近训练配方距离<\/div><div class="num">未记录/);
+  assert.match(body(), /用于比较的最近配方数<\/div><div class="num">0 个/); // None compared, not a zero distance.
+  assert.match(body(), /&lt;old&gt;/);
+  assert.doesNotMatch(body(), /<old>|class="num">0(?:%| 个百分点)/);
+  run(`proximity({training_proximity:50})`); // No training reference behind this legacy default.
+  assert.match(body(), /用于比较的最近配方数<\/div><div class="num">未记录/);
+  assert.doesNotMatch(body(), /class="num">50%/);
+});
+
 test('model details open an accessible dialog without a second request', () => {
   const { run, elements } = createContext();
   run(`$('model-dialog').dataset = {}; $('model-dialog').showModal = function () { this.shown = true; };
@@ -119,6 +206,148 @@ test('model details open an accessible dialog without a second request', () => {
   assert.match(body, /class="num">0<\//);
   assert.match(body, /<details[^>]*><summary>训练参数与来源/);
   assert.match(body, /&lt;kept as text&gt;/);
+});
+
+test('the comparison starts hidden in the batch bar and uses its own labelled native dialog with a keyboard scroll region', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../app/templates/index.html'), 'utf8');
+  const bar = html.match(/<div[^>]+id="models-batch-bar"[^>]*>[\s\S]*?<\/div>/)[0];
+  assert.match(bar, /<button[^>]+id="btn-models-compare"[^>]+aria-controls="model-compare-dialog"[^>]+hidden[^>]*>对比模型<\/button>/);
+  const dialog = html.match(/<dialog[^>]+id="model-compare-dialog"[^>]*>[\s\S]*?<\/dialog>/)[0];
+  assert.match(dialog, /aria-labelledby="model-compare-title"/);
+  assert.match(dialog, /<form method="dialog"><button[^>]* autofocus>关闭<\/button>/);
+  assert.match(dialog, /<div[^>]+class="table-scroll"[^>]+tabindex="0"[^>]*><table/);
+});
+
+test('comparison accepts two to four exact selections; select-all and stale keys never produce a partial comparison', () => {
+  const {run, elements} = createContext();
+  run(`state.models = Array.from({length:5}, (_, i) => ({key:'m'+i, name:'同名'}));
+    let opened = 0, warning = ''; toast = message => { warning = message; };
+    $('model-compare-dialog').showModal = () => { opened++; };`);
+  for (const n of [0, 1, 2, 3, 4, 5]) {
+    if (n === 5) run('handleSelectAllModels(true)');
+    else run(`state.modelsSelected = new Set(state.models.slice(0, ${n}).map(m => m.key)); renderModels()`);
+    const valid = n >= 2 && n <= 4;
+    assert.equal(elements.get('models-batch-bar').style.display, n ? 'flex' : 'none');
+    assert.equal(elements.get('btn-models-compare').hidden, n < 2);
+    assert.equal(elements.get('btn-models-compare').disabled, !valid);
+    const before = run('opened');
+    run('showModelComparison()');
+    assert.equal(run('opened'), before + Number(valid));
+    assert.equal(run('state.modelsSelected.size'), n);
+  }
+  assert.equal(elements.get('models-select-all').checked, true);
+  assert.match(elements.get('models-selected-count').textContent, /已选 5 个模型.*最多 4 个/);
+  run(`state.modelsSelected = new Set(['m1','missing']); showModelComparison()`);
+  assert.equal(run('opened'), 3);
+  assert.match(run('warning'), /不在列表/);
+  assert.deepEqual(Array.from(run('state.modelsSelected')), ['m1','missing']);
+  run('clearModelSelection()');
+  assert.equal(elements.get('btn-models-compare').hidden, true);
+});
+
+test('comparison shows only selected keys and their recorded metrics without loading, sorting by score or filling legacy gaps', () => {
+  const {run, elements} = createContext();
+  run(`const shared = {name:'<同名>', dataset:{name:'<数据>', path:'data/a&b.csv'},
+      validation:{mode:'composition', train_groups:8, test_groups:2, overlap_groups:0, seed:42}};
+    state.model = {key:'ET_other'};
+    state.models = [{...shared, key:'ET_other', metrics:{group_MAE:987}},
+      {...shared, key:'ET', metrics:{group_MAE:1.2, MAE:0, RMSE:1.25, R2:0}},
+      {key:'legacy', metrics:{RMSE:2}}, {...shared, key:'constant', metrics:{R2:null}},
+      {...shared, key:'ET_<run>', metrics:{group_MAE:0, MAE:0.0000001, RMSE:0, R2:-0.2},
+       tuning:{candidates:[{group_MAE:999}]}}];
+    state.modelsSelected = new Set(['ET_<run>','ET','constant','legacy']);
+    let requests = 0; fetchJson = () => { requests++; };
+    $('model-compare-dialog').showModal = () => {}; showModelComparison();`);
+  const html = elements.get('model-compare-table').innerHTML;
+  const row = label => {
+    const cells = html.split(`<th scope="row">${label}</th>`)[1].split('</tr>')[0];
+    return Array.from(cells.matchAll(/<td>(.*?)<\/td>/g), m => m[1]);
+  };
+  assert.deepEqual(row('模型键'), ['ET_&lt;run&gt;', 'ET', 'constant', 'legacy']);
+  assert.match(html, /<th scope="col">&lt;同名&gt;<\/th>/);
+  assert.deepEqual(row('数据集'), ['&lt;数据&gt;', '&lt;数据&gt;', '&lt;数据&gt;', '未记录']);
+  assert.deepEqual(row('数据路径'), ['data/a&amp;b.csv', 'data/a&amp;b.csv', 'data/a&amp;b.csv', '未记录']);
+  assert.deepEqual(row('验证方式'), ['按配方分组留出', '按配方分组留出', '按配方分组留出', '未记录']);
+  for (const [label, n] of [['训练配方数', 8], ['测试配方数', 2], ['重叠配方数', 0]]) {
+    assert.deepEqual(row(label), [`${n} 组`, `${n} 组`, `${n} 组`, '未记录']);
+  }
+  assert.deepEqual(row('配方等权 MAE'), ['0 K', '1.2 K', '未记录', '未记录']);
+  assert.deepEqual(row('逐行 MAE'), ['1.00e-7 K', '0 K', '未记录', '未记录']);
+  assert.deepEqual(row('RMSE'), ['0 K', '1.25 K', '未记录', '2 K']);
+  assert.deepEqual(row('R²'), ['-0.2', '0', '不可计算', '未记录']);
+  assert.doesNotMatch(html, /<同名>|<数据>|<run>|ET_other|999|987|赢家|最佳/);
+  assert.equal(run('requests'), 0);
+  assert.equal(run('state.model.key'), 'ET_other');
+  assert.deepEqual(Array.from(run('state.modelsSelected')), ['ET_<run>','ET','constant','legacy']);
+});
+
+test('comparison cautions on conflicting or unrecorded provenance and never certifies a shared holdout', () => {
+  const {run} = createContext();
+  run(`const data = {name:'同名数据', path:'a/same.csv'}, v = {mode:'row', test_groups:2, overlap_groups:1, seed:42};
+    const pairNote = (dataset = data, validation = v) => modelComparisonNote([{dataset:data, validation:v}, {dataset, validation}]);`);
+  assert.equal(run('pairNote()'), '');
+  for (const change of ["{...data, path:'b/same.csv'}", "data, {...v, mode:'composition'}", 'data, {...v, seed:7}']) {
+    assert.match(run(`pairNote(${change})`), /不宜直接比较/);
+  }
+  assert.match(run(`modelComparisonNote([1,2].map(() => ({dataset:{name:'同名数据'}, validation:v})))`), /记录不全/);
+  assert.match(run(`modelComparisonNote([1,2].map(() => ({dataset:data, validation:{mode:'row'}})))`), /记录不全/);
+  assert.match(run(`modelComparisonNote([4,6].map(n => ({dataset:data, validation:v, train_info:{n_samples_test:n}})))`), /不宜直接比较/);
+});
+
+test('training result and saved model show final holdout errors apart from the train-only pilot scores', () => {
+  const {run, elements} = createContext();
+  run(`const fitted = {model_key:'<model>', name:'ET', metrics:{group_MAE:1.8, MAE:0.75, RMSE:2, R2:-0.2},
+    validation:{mode:'composition', train_groups:9, test_groups:3, overlap_groups:0, group_decimals:12, seed:42},
+    tuning:{status:'selected', selected:0.5, folds:3, pilot_trees:20,
+      candidates:[{max_features:'<candidate>', group_MAE:6.25}, {max_features:0.5, group_MAE:3.5}]}};
+    renderTrainResult(fitted); state.models = [{key:'chosen', ...fitted}];
+    $('model-dialog').dataset = {}; $('model-dialog').showModal = () => {}; showModelDetails('chosen');`);
+  for (const id of ['train-result', 'model-dialog-body']) {
+    const html = elements.get(id).innerHTML;
+    const summary = html.split('<details class="context-help"><summary>训练参数与来源</summary>')[0];
+    assert.doesNotMatch(summary, /先在配方内|max_features|3 折|<details/);
+    const [final, inner] = html.split('<details class="context-help"><summary>自动比较树参数：已选择</summary>');
+    assert.match(final, /最终留出测试集.*验证方式：按配方分组留出/s);
+    assert.match(final, /训练配方：9 组 · 测试配方：3 组 · 重叠配方：0 组/);
+    assert.match(final, /配方等权 MAE[^<]*<\/div><div class="num">1\.8 K/);
+    assert.match(final, /逐行 MAE<\/div><div class="num">0\.75 K/);
+    assert.match(final, /RMSE<\/div><div class="num">2 K/);
+    assert.match(final, /class="num">-0\.2<\//);
+    assert.doesNotMatch(final, /6\.25 K|3\.5 K/);
+    assert.match(inner, /max_features）：<code>0\.5<\/code>/);
+    assert.match(inner, /训练集内[^<]*3 折[^<]*20 棵树/);
+    assert.match(inner, /&lt;candidate&gt;<\/td><td>6\.25 K/);
+    assert.match(inner, /12 位小数 · 划分种子：42/);
+    assert.match(inner, /&lt;model&gt;/);
+    assert.doesNotMatch(html, /<candidate>|<model>/);
+  }
+});
+
+test('row holdout reports overlap; skipped, off and unrecorded comparisons stay distinct', () => {
+  const {run} = createContext();
+  run(`const report = info => renderModelEvaluation(info) + renderTrainingRecord(info);`);
+  const row = run(`report({validation:{mode:'row', overlap_groups:2}, metrics:{MAE:0, R2:null},
+    tuning:{status:'insufficient_groups', selected:'sqrt', candidates:[]}})`);
+  assert.match(row, /验证方式：按行随机留出.*重叠配方：2 组/);
+  assert.match(row, /未记录.*0 K.*不可计算/s);
+  assert.match(row, /已跳过（训练配方少于 6 组）.*<code>sqrt<\/code>/s);
+  assert.doesNotMatch(row, /训练集内配方等权 MAE/);
+  assert.match(run(`renderTuning({status:'off', selected:'sqrt'})`), /未启用.*<code>sqrt<\/code>/s);
+  assert.match(run(`report({tuning:{status:'off', selected:null}, hyperparameters:{max_features:'log2'}})`), /未启用.*<code>log2<\/code>/s);
+  const legacy = run(`report({metrics:{RMSE:1.5}, hyperparameters:{test_size:0.2, random_state:42}})`);
+  assert.match(legacy, /验证方式：未记录/);
+  assert.doesNotMatch(legacy, /重叠配方：0/);
+  assert.match(legacy, /配方等权 MAE<\/div><div class="num">未记录/);
+  assert.match(legacy, /1\.5 K/);
+  assert.match(legacy, /自动比较树参数：未记录/);
+  assert.doesNotMatch(legacy, /按配方分组留出|按行随机留出|最终留出测试集|0 K|未启用/);
+  const counts = run(`renderTuning({status:'selected', selected:1, features_per_split:81, candidates:[
+    {max_features:1, features_per_split:1, group_MAE:3}, {max_features:1, features_per_split:81, group_MAE:2}]})`);
+  assert.match(counts, /<code>1<\/code>（81 个候选特征）/);
+  assert.match(counts, /<td>1（1 个候选特征）<\/td>/);
+  assert.match(run(`renderTuning({status:'off', selected:null})`), /<code>未记录<\/code>/);
+  const partial = run(`renderModelEvaluation({validation:{mode:'composition'}})`);
+  assert.match(partial, /按配方分组留出.*重叠配方：未记录/); // Report the overlap check, never assume zero.
 });
 
 test('downloadable R–T example reproduces the documented readings in both sweep directions', () => {
@@ -134,6 +363,24 @@ test('downloadable R–T example reproduces the documented readings in both swee
       assert.ok(Number.isFinite(result[key]) && Math.abs(result[key] - expected) < 1e-12, key);
     }
   }
+});
+
+test('phase slices show fixed percentages only for named extra elements and ignore hidden drafts', async () => {
+  const {run, elements} = createContext();
+  run(`$('phase-steps').value = '4'; $('phase-model').value = 'selected'; $('phase-dpi').value = '72';
+    $('phase-elements').value = 'Ga In Sn Bi Zn'; $('phase-fixed').value = '10, 5'; updatePhaseEstimate();
+    const sent = []; setLoading = () => {}; setTimeout = resolve => resolve();
+    fetchJson = async (url, opts) => opts ? (sent.push(JSON.parse(opts.body)), {job_id:'test'}) :
+      {status:'completed', completed:15, total:15, min_tc:0, max_tc:5, image:'img'};`);
+  assert.equal(elements.get('phase-fixed-field').hidden, false);
+  assert.equal(elements.get('phase-fixed-label').textContent, '固定 Bi、Zn（at.%）');
+  await run(`generatePhase()`);
+  run(`$('phase-elements').value = 'Ga,In,Sn'; updatePhaseEstimate();`);
+  assert.equal(elements.get('phase-fixed-field').hidden, true);
+  await run(`generatePhase()`);
+  assert.equal(run(`JSON.stringify(sent.map(call => call.fixed_percentages))`), '[[10,5],[]]');
+  assert.equal(elements.get('phase-fixed').disabled, true);
+  assert.equal(elements.get('phase-fixed').value, '10, 5');
 });
 
 test('editing the Tc filter invalidates dataset exports and late replies but leaves the batch chart alone', async () => {

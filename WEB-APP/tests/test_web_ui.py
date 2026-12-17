@@ -20,13 +20,19 @@ class PageParser(HTMLParser):
         super().__init__()
         self.ids = []
         self.scripts = []
+        self.stylesheets = []
+        self.idrefs = set()
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if "id" in attrs:
             self.ids.append(attrs["id"])
+        for ref in ('for', 'list', 'aria-controls', 'aria-describedby', 'aria-labelledby', 'aria-errormessage'):
+            self.idrefs.update(attrs.get(ref, '').split())
         if tag == "script" and "src" in attrs:
             self.scripts.append(attrs["src"])
+        if tag == "link" and attrs.get("rel") == "stylesheet":
+            self.stylesheets.append(attrs["href"])
 
 
 @pytest.fixture
@@ -44,8 +50,9 @@ def test_workspace_renders_without_models(client):
     parser = PageParser()
     parser.feed(response.get_data(as_text=True))
     assert len(parser.ids) == len(set(parser.ids))
-    assert {"dash-formula", "btn-dash-predict", "model-notice", "batch-count",
-            "theme-toggle", "image-dialog", "sidebar-backdrop", "viz-elements"} <= set(parser.ids)
+    assert parser.idrefs <= set(parser.ids)  # Moving copy into disclosures must not disconnect the fields it explains.
+    assert {"dash-formula", "formula-examples", "btn-dash-predict", "model-notice", "batch-count",
+            "theme-toggle", "image-dialog", "sidebar-backdrop", "viz-elements", "name-preview"} <= set(parser.ids)
     assert {"nav-explore", "section-explore", "sample-search", "sample-cards",
             "sample-board", "sample-export", "sample-to-batch"} <= set(parser.ids)
     assert {"nav-recipes", "section-recipes", "recipe-mass-mode", "recipe-fixed-element", "recipe-fixed-mass",
@@ -53,13 +60,19 @@ def test_workspace_renders_without_models(client):
     assert {"recipe-stock-definition", "recipe-stock-kind", "recipe-stock-mass", "recipe-stock-policy",
             "recipe-target-definition", "recipe-manual-target", "recipe-target-fields"} <= set(parser.ids)
     assert {"nav-transition", "section-transition", "rt-input", "rt-analyze", "rt-demo", "rt-export",
-            "rt-ref-min", "rt-ref-max", "recipe-review"} <= set(parser.ids)
+            "rt-ref-min", "rt-ref-max", "recipe-review", "recipe-review-home",
+            "recipe-batch-open", "recipe-batch-save", "recipe-batch-file", "home-open-batch",
+            "recipe-curve-compare", "curve-compare-dialog", "recipe-trend-open", "recipe-trend-dialog",
+            "recipe-trend-element", "recipe-trend-basis", "recipe-trend-direction", "recipe-trend-export"} <= set(parser.ids)
     assert [src.split("?")[0] for src in parser.scripts] == [
-        "/static/sample-report.js", "/static/sample-atlas.js", "/static/recipe-sheet.js",
-        "/static/recipe-reference.js", "/static/weigh-review.js", "/static/recipe-planner.js", "/static/transition-math.js",
-        "/static/transition-view.js", "/static/app.js"]
-    for src in parser.scripts:
-        assert client.get(src).status_code == 200
+        "/static/select-name.js", "/static/name-preview.js", "/static/sample-report.js", "/static/sample-atlas.js", "/static/recipe-sheet.js",
+        "/static/recipe-reference.js", "/static/transition-math.js", "/static/recipe-batch.js", "/static/weigh-review.js",
+        "/static/transition-view.js", "/static/curve-comparison.js", "/static/curve-overlay.js", "/static/curve-compare-view.js",
+        "/static/composition-trend.js", "/static/composition-trend-plot.js", "/static/composition-trend-view.js",
+        "/static/recipe-workflow.js", "/static/recipe-planner.js", "/static/app.js"]
+    assert "/static/curve-comparison.css" in [href.split("?")[0] for href in parser.stylesheets]
+    for asset in parser.scripts + parser.stylesheets:
+        assert client.get(asset).status_code == 200
 
 
 @pytest.mark.parametrize('path', ['/', '/static/examples/rt-synthetic.csv', '/static/examples/ga-in-stock-demo.csv',
@@ -352,7 +365,6 @@ def test_prediction_with_real_tree_model(client, monkeypatch):
     monkeypatch.setattr(ModelService, "_registry", {
         "ET_test": {"model": model, "features": features, "metrics": {"R2": 0.9, "RMSE": 2.0}}
     })
-    monkeypatch.setattr(ModelService, "_training_proximity", lambda *args: 0.8)
     response = client.post("/api/predict", json={"formula": "MgB2", "model_key": "ET_test"})
     assert response.status_code == 200
     assert response.json["formula"] == "MgB2"

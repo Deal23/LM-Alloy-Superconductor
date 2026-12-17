@@ -59,12 +59,13 @@ const SampleAtlas = (() => {
     const max = Math.max(0, ...samples.map(s => s.tc_k));
     $('sample-selected-count').textContent = `${samples.length} / ${limit}`;
     $('sample-selected-count').setAttribute('aria-label', `已选 ${samples.length} 条，最多 ${limit} 条`);
+    $('sample-board').hidden = $('sample-jump-board').hidden = !samples.length;
     $('sample-jump-board').textContent = `查看对照（${samples.length}）↓`;
-    $('sample-selected').innerHTML = samples.length ? samples.map(s => `<div class="atlas-comparison">
+    $('sample-selected').innerHTML = samples.map(s => `<div class="atlas-comparison">
       <div class="atlas-comparison-head"><strong>${formulaMarkup(s.formula)}</strong><button type="button" data-remove-row="${s.row}" aria-label="移出对照：CSV 第 ${s.row} 行">×</button></div>
       <div class="atlas-comparison-data"><span>CSV 第 ${s.row} 行</span><b>Tc ${s.tc_k} K</b></div>
       <div class="atlas-scale" aria-hidden="true"><i style="width:${max ? s.tc_k / max * 100 : 0}%"></i></div>
-    </div>`).join('') : '<p class="atlas-board-empty">在样本卡上选择「加入对照」，即可比较记录 Tc。</p>';
+    </div>`).join('');
     for (const id of ['sample-copy', 'sample-export', 'sample-to-batch']) $(id).disabled = !samples.length;
     $('sample-copy-manual').hidden = true;
     syncPicks();
@@ -96,7 +97,8 @@ const SampleAtlas = (() => {
     page = targetPage;
     result = null;
     loading = true;
-    $('sample-status').textContent = '正在读取样本…';
+    $('sample-status').setAttribute('data-error', 'false');
+    $('sample-status').textContent = '正在读取样本';
     $('sample-cards').setAttribute('aria-busy', 'true');
     $$('#sample-cards button').forEach(button => { button.disabled = true; });
     $('sample-prev').disabled = $('sample-next').disabled = true;
@@ -108,10 +110,10 @@ const SampleAtlas = (() => {
       if (id !== requestId) return; // A newer filter was applied before this response arrived.
       result = data;
       const scope = criteria.elements.split(',').join(' + ');
-      $('sample-status').textContent = [`${data.total.toLocaleString()} 条记录`, scope,
-        criteria.minTc > 0 ? `Tc ≥ ${criteria.minTc} K` : '', '按 Tc 降序'].filter(Boolean).join(' · ');
+      $('sample-status').textContent = [data.total ? `${data.total.toLocaleString()} 条记录` : '没有符合条件的记录', scope,
+        criteria.minTc > 0 ? `Tc ≥ ${criteria.minTc} K` : ''].filter(Boolean).join(' · ');
       $('sample-cards').innerHTML = data.samples.length ? data.samples.map(card).join('') :
-        '<div class="atlas-empty"><strong>没有符合条件的记录</strong><p>试试减少元素，或降低最低 Tc。</p><button type="button" class="text-button" data-sample-reset>查看全部记录 →</button></div>';
+        '<button type="button" class="text-button atlas-recovery" data-sample-reset>查看全部记录 →</button>';
       syncPicks();
       const pages = Math.ceil(data.total / data.page_size);
       $('sample-pagination').hidden = pages <= 1;
@@ -122,8 +124,9 @@ const SampleAtlas = (() => {
     } catch (error) {
       if (id !== requestId) return;
       $('sample-pagination').hidden = true;
+      $('sample-status').setAttribute('data-error', 'true');
       $('sample-status').textContent = error.message;
-      $('sample-cards').innerHTML = '<div class="atlas-empty"><strong>样本未能载入</strong><p>请检查筛选条件或本地数据文件。已选记录仍保留。</p><button type="button" class="text-button" data-sample-retry>重新读取 →</button></div>';
+      $('sample-cards').innerHTML = '<button type="button" class="text-button atlas-recovery" data-sample-retry>重新读取 →</button>';
     } finally {
       if (id === requestId) {
         loading = false;
@@ -188,9 +191,10 @@ const SampleAtlas = (() => {
     $('sample-selected').addEventListener('click', e => {
       const button = e.target.closest('[data-remove-row]');
       if (!button) return;
-      selected.delete(Number(button.dataset.removeRow));
+      const row = Number(button.dataset.removeRow);
+      selected.delete(row);
       renderBoard();
-      ($('sample-selected').querySelector('button') || $('sample-board')).focus();
+      ($('sample-selected').querySelector('button') || $('sample-cards').querySelector(`[data-pick-row="${row}"]:enabled`) || $('sample-results-title')).focus();
     });
     $('sample-jump-board').addEventListener('click', () => $('sample-board').focus());
     $('sample-copy').addEventListener('click', copySummary);

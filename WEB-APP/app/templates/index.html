@@ -8,11 +8,12 @@
   <meta name="description" content="查询合金记录、设计与复核实验配比、分析电阻转变，并用本地模型比较候选配方。">
   <title>LMSC · 液态金属基合金超导</title>
   <script>try { document.documentElement.dataset.theme = localStorage.getItem('lmsc-theme') || 'light'; } catch (_) { /* storage is optional */ }</script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=15">
-  <link rel="stylesheet" href="{{ url_for('static', filename='sample-atlas.css') }}?v=3">
-  <link rel="stylesheet" href="{{ url_for('static', filename='recipe-planner.css') }}?v=6">
-  <link rel="stylesheet" href="{{ url_for('static', filename='workspace.css') }}?v=1">
-  <link rel="stylesheet" href="{{ url_for('static', filename='transition.css') }}?v=1">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=17">
+  <link rel="stylesheet" href="{{ url_for('static', filename='sample-atlas.css') }}?v=4">
+  <link rel="stylesheet" href="{{ url_for('static', filename='recipe-planner.css') }}?v=8">
+  <link rel="stylesheet" href="{{ url_for('static', filename='workspace.css') }}?v=4">
+  <link rel="stylesheet" href="{{ url_for('static', filename='transition.css') }}?v=4">
+  <link rel="stylesheet" href="{{ url_for('static', filename='curve-comparison.css') }}?v=2">
 </head>
 <body>
   <div class="app">
@@ -34,19 +35,21 @@
       </div>
     </aside>
 
+    <datalist id="formula-examples">
+      <option value="Nb3Sn"></option><option value="Ga0.8In0.2V3"></option>
+      <option value="Ba0.5In0.5"></option><option value="MgB2"></option>
+    </datalist>
     <main class="main">
       <header class="topbar">
-        <div style="display:flex;align-items:center;gap:12px">
+        <div class="topbar-heading">
           <button type="button" class="menu-toggle" id="menu-toggle" aria-label="打开导航菜单">☰</button>
-          <div>
-            <span class="page-title" id="page-title" tabindex="-1" role="heading" aria-level="2">概览</span>
-          </div>
+          <span class="page-title" id="page-title" tabindex="-1" role="heading" aria-level="2">概览</span>
         </div>
         <div class="topbar-actions">
           <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换主题" title="切换主题">☼</button>
-          <div class="model-pill loading" id="model-pill">
-            <span class="dot"></span>
-            <span>未加载</span>
+          <div class="model-pill loading" id="model-pill" data-full-name>
+            <span class="dot" aria-hidden="true"></span>
+            <span data-name-text>未加载</span>
           </div>
         </div>
       </header>
@@ -62,12 +65,12 @@
         <section class="section" id="section-predict">
           <div class="notice" id="model-notice" hidden><span>预测需要本地模型。</span><button class="text-button" type="button" data-open-tab="train">前往训练 →</button></div>
           <div class="panel">
-            <div class="panel-title"><h3>预测临界温度</h3>{% call help('可靠度说明') %}<p>评分综合树间差异（35%）、训练邻近度（30%）、验证 R²（25%）和物理合理性（10%）。高 ≥75，中 50–74，低 &lt;50；没有验证 R² 时不评分。</p><p>评分不是实验成功概率，树间离散范围不是经校准的置信区间。</p>{% endcall %}</div>
+            <div class="panel-title"><h3>预测临界温度</h3>{% call help('可靠度说明') %}<p>启发式评分综合树间差异（35%）、训练配方邻近度（30%）、验证 R²（25%）和预测温度范围（10%）。75 分及以上为高，50 至不足 75 分为中，其余为低；没有有效的验证 R² 时不评分。</p><p>邻近度只对照这个模型实际用于训练的配方。相似不等于预测准确，评分不是实验成功概率，树间离散范围也不是经校准的置信区间。</p>{% endcall %}</div>
             <div class="form-grid">
               <div class="form-group full">
                 <label for="predict-input">化学式</label>
                 <div class="input-with-action">
-                <input type="text" id="predict-input" placeholder="例如：Nb3Sn 或 Ba0.5In0.5" autocomplete="off">
+                  <input type="text" id="predict-input" list="formula-examples" placeholder="例如 Nb3Sn" spellcheck="false" autocomplete="off">
                   <button type="button" class="input-clear" id="btn-clear-predict" aria-label="清空化学式">×</button>
                 </div>
               </div>
@@ -79,7 +82,6 @@
                 <button class="btn btn-primary" id="btn-predict">预测 Tc</button>
               </div>
             </div>
-            <div class="suggestion-row"><span>常用示例</span><button type="button" class="text-chip" data-target="predict-input" data-formula="MgB2">MgB2</button><button type="button" class="text-chip" data-target="predict-input" data-formula="Nb3Sn">Nb3Sn</button><button type="button" class="text-chip" data-target="predict-input" data-formula="Ba0.5In0.5">Ba0.5In0.5</button></div>
             <div id="predict-result" style="display:none"></div>
           </div>
 
@@ -92,7 +94,7 @@
 
         <!-- Batch Predict -->
         <section class="section" id="section-batch">
-          <div class="notice" id="batch-model-empty" hidden><span>配方可以先整理。运行预测需要本地模型。</span><button class="text-button" type="button" data-open-tab="train">训练模型 →</button></div>
+          <div class="notice" id="batch-model-empty" hidden><span>预测需要本地模型。</span><button class="text-button" type="button" data-open-tab="train">前往训练 →</button></div>
           <div class="panel">
             <div class="panel-title"><h3>批量预测 Tc</h3>{% call help('批量输入说明') %}<p>用换行或逗号分隔化学式，单次最多 1,000 条。</p><p id="batch-resource"></p>{% endcall %}</div>
             <div class="form-grid">
@@ -119,31 +121,44 @@ Ba0.5In0.5"></textarea>
         <!-- Train -->
         <section class="section" id="section-train">
           <div class="panel">
-            <div class="panel-title"><h3>训练新模型</h3>{% call help('训练说明') %}<p>从数据集训练一组回归树。训练进度按已完成的树数更新，切换页面不中断任务。</p><p id="train-resource"></p>{% endcall %}</div>
+            <div class="panel-title"><h3>训练新模型</h3>
+              {% call help('训练说明') %}
+              <p id="train-validation-hint">按配方留出：相同原子比例只在训练或测试一侧。按行留出可能重复配方。</p>
+              <p id="train-tuning-hint">只在训练集内按配方做 3 折比较，每次最多 48 棵树；训练配方少于 6 组时跳过比较。</p>
+              <p>切换页面不会中断训练。</p><p id="train-resource"></p>
+              {% endcall %}
+            </div>
             <div class="form-grid">
               <div class="form-group full">
                 <label for="train-name">模型名称（可选）</label>
-                <input type="text" id="train-name" maxlength="80" placeholder="例如：无氧氢合金 · ET 基线">
+                <input type="text" id="train-name" maxlength="80" placeholder="例如：Ga–In 基线">
               </div>
               <div class="form-group">
-                <label>算法</label>
+                <label for="train-algo">算法</label>
                 <select id="train-algo">
                   <option value="ET">Extra-Trees</option>
                   <option value="RF">Random Forest</option>
                 </select>
               </div>
               <div class="form-group">
-                <label>数据集</label>
+                <label for="train-dataset">数据集</label>
                 <select id="train-dataset"><option value="">LM 基础数据</option></select>
               </div>
               <div class="form-group">
-                <label>树数量</label>
-                <input type="number" id="train-estimators" value="300" min="10">
+                <label for="train-validation-mode">验证方式</label>
+                <select id="train-validation-mode" aria-describedby="train-validation-hint">
+                  <option value="composition" selected>按配方分组留出（推荐）</option>
+                  <option value="row">按行随机留出（旧方式）</option>
+                </select>
+              </div>
+              <div class="form-group full">
+                <label for="train-auto-tune" class="training-toggle"><input type="checkbox" id="train-auto-tune" aria-describedby="train-tuning-hint"> 自动比较树参数（更耗时）</label>
               </div>
             </div>
-            <details class="context-help"><summary>树的生长参数</summary>
+            <details class="context-help" id="train-tree-options"><summary>树数量与生长参数</summary>
               <div class="form-grid">
-                <div class="form-group"><label for="train-max-depth">最大深度</label><input type="text" id="train-max-depth" placeholder="默认无限制"></div>
+                <div class="form-group"><label for="train-estimators">树数量</label><input type="number" id="train-estimators" value="300" min="10" max="2000" step="1" required></div>
+                <div class="form-group"><label for="train-max-depth">最大深度</label><input type="number" id="train-max-depth" min="1" step="1" placeholder="默认无限制"></div>
                 <div class="form-group"><label for="train-min-split">分裂所需最少样本</label><input type="number" id="train-min-split" value="2" min="2"></div>
                 <div class="form-group"><label for="train-min-leaf">叶节点最少样本</label><input type="number" id="train-min-leaf" value="1" min="1"></div>
               </div>
@@ -152,7 +167,7 @@ Ba0.5In0.5"></textarea>
               <button class="btn btn-primary" id="btn-train">开始训练</button>
             </div>
             <div id="train-progress" class="training-progress" hidden role="status"><div class="training-progress-head"><strong id="train-stage">准备训练</strong><span id="train-percent">0%</span></div><progress id="train-progress-bar" value="0" max="100"></progress></div>
-            <div id="train-result" style="display:none"></div>
+            <div id="train-result" style="display:none" role="region" aria-label="训练验证结果" tabindex="-1"></div>
           </div>
         </section>
 
@@ -161,10 +176,11 @@ Ba0.5In0.5"></textarea>
           <div class="panel">
             <div class="panel-title" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
               <span>本地模型库</span>
-              <div id="models-batch-bar" style="display:none;align-items:center;gap:10px">
-                <span id="models-selected-count" style="color:var(--muted);font-size:0.85rem"></span>
-                <button class="btn btn-secondary btn-sm" id="btn-models-clear-selection">取消选择</button>
-                <button class="btn btn-primary btn-sm" id="btn-models-batch-delete">批量删除</button>
+              <div class="btn-group" id="models-batch-bar" style="display:none;align-items:center;gap:10px">
+                <span id="models-selected-count" role="status" style="color:var(--muted);font-size:0.85rem"></span>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-models-compare" aria-haspopup="dialog" aria-controls="model-compare-dialog" hidden disabled>对比模型</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-models-clear-selection">取消选择</button>
+                <button type="button" class="text-button" id="btn-models-batch-delete">批量删除</button>
               </div>
             </div>
             <div style="overflow:auto">
@@ -176,13 +192,13 @@ Ba0.5In0.5"></textarea>
                     <th class="sortable" data-sort="type" tabindex="0" aria-label="按类型排序">类型 <span class="sort-indicator" aria-hidden="true"></span></th>
                     <th class="sortable" data-sort="created_at" tabindex="0" aria-label="按创建时间排序">创建时间 <span class="sort-indicator" aria-hidden="true"></span></th>
                     <th class="sortable" data-sort="r2" tabindex="0" aria-label="按 R² 排序">R² <span class="sort-indicator" aria-hidden="true"></span></th>
-                    <th class="sortable" data-sort="rmse" tabindex="0" aria-label="按 RMSE 排序">RMSE <span class="sort-indicator" aria-hidden="true"></span></th>
+                    <th class="sortable" data-sort="rmse" tabindex="0" aria-label="按 RMSE 排序">RMSE（K） <span class="sort-indicator" aria-hidden="true"></span></th>
                     <th class="sortable" data-sort="dataset" tabindex="0" aria-label="按数据集排序">数据集 <span class="sort-indicator" aria-hidden="true"></span></th>
                     <th>操作</th>
                   </tr>
                 </thead>
                 <tbody id="models-body">
-                  <tr><td colspan="8" class="empty"><div class="empty-icon">🗂️</div>加载中...</td></tr>
+                  <tr><td colspan="8" class="empty"><div class="empty-icon">🗂️</div>加载中</td></tr>
                 </tbody>
               </table>
             </div>
@@ -228,7 +244,7 @@ Ba0.5In0.5"></textarea>
 
           <details class="panel compact-details"><summary>运行日志</summary>
             <p id="workflow-resource" class="research-note"></p>
-            <div class="log-box" id="workflow-log">等待启动…</div>
+            <div class="log-box" id="workflow-log">等待启动</div>
           </details>
 
           <div class="panel" id="workflow-result" style="display:none"></div>
@@ -239,7 +255,7 @@ Ba0.5In0.5"></textarea>
           <div id="dataset-list-view">
           <div class="panel">
             <div class="panel-title"><span>本地数据集</span><button type="button" class="btn btn-secondary btn-sm" id="btn-open-analysis">可视化分析 →</button></div>
-            <div class="table-scroll"><table class="data-table"><thead><tr><th>名称</th><th>总行数</th><th>有效行</th><th>创建时间</th><th>操作</th></tr></thead><tbody id="datasets-body"><tr><td colspan="5" class="empty">加载中…</td></tr></tbody></table></div>
+            <div class="table-scroll"><table class="data-table"><thead><tr><th>名称</th><th>总行数</th><th>有效行</th><th>创建时间</th><th>操作</th></tr></thead><tbody id="datasets-body"><tr><td colspan="5" class="empty">加载中</td></tr></tbody></table></div>
           </div>
           <div class="panel">
             <div class="panel-title"><h3>导入数据</h3>{% call help('文件格式') %}<p>CSV 或 Excel 使用两列：<code>formula</code> 为化学式，<code>Tc</code> 为临界温度（K）。Excel 需要安装 openpyxl。</p><pre>formula,Tc
@@ -285,7 +301,7 @@ MgB2,39</pre>{% endcall %}</div>
               <div class="form-group"><label for="phase-elements">元素（2–10 种）</label><input id="phase-elements" type="text" value="Ga, In, Sn" placeholder="Ga, In, Sn"></div>
               <div class="form-group"><label for="phase-model">模型</label><select id="phase-model"></select></div>
               <div class="form-group"><label for="phase-steps">网格等分数</label><input id="phase-steps" type="number" value="20" min="4" max="10000" step="1"></div>
-              <div class="form-group"><label for="phase-fixed">第四种及之后的固定组分（at.%）</label><input id="phase-fixed" type="text" value="" placeholder="例如：10, 5"></div>
+              <div class="form-group" id="phase-fixed-field" hidden><label for="phase-fixed" id="phase-fixed-label">固定组分（at.%）</label><input id="phase-fixed" type="text" placeholder="例如：10, 5" disabled></div>
               <div class="form-group"><label for="phase-dpi">图片 DPI</label><input id="phase-dpi" type="number" value="300" min="72" max="600" step="1"></div>
             </div>
             <div class="btn-group"><button type="button" class="btn btn-primary" id="btn-phase">生成相图</button><button type="button" class="btn btn-secondary" id="btn-phase-png" disabled>下载 PNG</button><button type="button" class="btn btn-secondary" id="btn-phase-csv" disabled>下载数据</button></div>
@@ -338,15 +354,14 @@ MgB2,39</pre>{% endcall %}</div>
                 <button class="btn btn-secondary" id="btn-viz-reset">重置</button>
               </div>
             </div>
-            <p id="viz-status" role="status" style="color:var(--muted);margin-top:12px;font-size:0.85rem"></p>
-            <p class="research-note">使用上方所选数据集与 Tc 筛选条件。</p>
+            <p id="viz-status" class="research-note" role="status"></p>
           </div>
 
           <div class="plot-grid" id="viz-grid">
             <div class="plot-card" data-plot="fig2a">
               <div class="plot-title">Tc 分布直方图</div>
               <div class="plot-body">
-                <div class="plot-placeholder">点击“生成所有图表”渲染</div>
+                <div class="plot-placeholder">未生成</div>
                 <img class="plot-image" style="display:none" alt="fig2a">
                 <div class="plot-loading"><div class="spinner"></div></div>
               </div>
@@ -358,7 +373,7 @@ MgB2,39</pre>{% endcall %}</div>
             <div class="plot-card" data-plot="fig2b">
               <div class="plot-title">元素数量统计</div>
               <div class="plot-body">
-                <div class="plot-placeholder">点击“生成所有图表”渲染</div>
+                <div class="plot-placeholder">未生成</div>
                 <img class="plot-image" style="display:none" alt="fig2b">
                 <div class="plot-loading"><div class="spinner"></div></div>
               </div>
@@ -370,7 +385,7 @@ MgB2,39</pre>{% endcall %}</div>
             <div class="plot-card" data-plot="fig2c">
               <div class="plot-title">元素周期表热图</div>
               <div class="plot-body">
-                <div class="plot-placeholder">点击“生成所有图表”渲染</div>
+                <div class="plot-placeholder">未生成</div>
                 <img class="plot-image" style="display:none" alt="fig2c">
                 <div class="plot-loading"><div class="spinner"></div></div>
               </div>
@@ -382,7 +397,7 @@ MgB2,39</pre>{% endcall %}</div>
             <div class="plot-card" data-plot="fig4b" hidden>
               <div class="plot-title">数据收敛曲线</div>
               <div class="plot-body">
-                <div class="plot-placeholder">点击“生成所有图表”渲染</div>
+                <div class="plot-placeholder">未生成</div>
                 <img class="plot-image" style="display:none" alt="fig4b">
                 <div class="plot-loading"><div class="spinner"></div></div>
               </div>
@@ -394,7 +409,7 @@ MgB2,39</pre>{% endcall %}</div>
             <div class="plot-card" data-plot="fig4c" hidden>
               <div class="plot-title">二元合金 Tc 热图</div>
               <div class="plot-body">
-                <div class="plot-placeholder">点击“生成所有图表”渲染</div>
+                <div class="plot-placeholder">未生成</div>
                 <img class="plot-image" style="display:none" alt="fig4c">
                 <div class="plot-loading"><div class="spinner"></div></div>
               </div>
@@ -406,7 +421,7 @@ MgB2,39</pre>{% endcall %}</div>
             <div class="plot-card" data-plot="fig5" hidden>
               <div class="plot-title">预测 vs 实验</div>
               <div class="plot-body">
-                <div class="plot-placeholder">点击“生成所有图表”渲染</div>
+                <div class="plot-placeholder">未生成</div>
                 <img class="plot-image" style="display:none" alt="fig5">
                 <div class="plot-loading"><div class="spinner"></div></div>
               </div>
@@ -418,7 +433,7 @@ MgB2,39</pre>{% endcall %}</div>
             <div class="plot-card" data-plot="fig5d" hidden>
               <div class="plot-title">RF / ET / 实验对比</div>
               <div class="plot-body">
-                <div class="plot-placeholder">点击“生成所有图表”渲染</div>
+                <div class="plot-placeholder">未生成</div>
                 <img class="plot-image" style="display:none" alt="fig5d">
                 <div class="plot-loading"><div class="spinner"></div></div>
               </div>
@@ -430,7 +445,7 @@ MgB2,39</pre>{% endcall %}</div>
             <div class="plot-card" data-plot="ternary" hidden>
               <div class="plot-title">Ga-In-Sn 三元相图</div>
               <div class="plot-body">
-                <div class="plot-placeholder">点击“生成所有图表”渲染</div>
+                <div class="plot-placeholder">未生成</div>
                 <img class="plot-image" style="display:none" alt="ternary">
                 <div class="plot-loading"><div class="spinner"></div></div>
               </div>
@@ -453,15 +468,33 @@ MgB2,39</pre>{% endcall %}</div>
     <div id="model-dialog-body"></div>
     <div class="dialog-actions"><button type="button" class="text-button" id="model-rename">重命名</button><button type="button" class="text-button delete-model" id="model-delete">删除模型</button></div>
   </dialog>
+  <dialog class="model-dialog model-compare-dialog" id="model-compare-dialog" aria-labelledby="model-compare-title" aria-describedby="model-compare-note" closedby="any">
+    <div class="dialog-toolbar"><h3 id="model-compare-title">对比模型</h3><form method="dialog"><button class="btn btn-secondary btn-sm" autofocus>关闭</button></form></div>
+    <p class="research-note" id="model-compare-note"></p>
+    <div class="table-scroll" role="region" aria-label="模型对比表，可横向滚动" tabindex="0"><table class="data-table" id="model-compare-table" aria-labelledby="model-compare-title"></table></div>
+  </dialog>
+  {% include 'curve_comparison.html' %}
+  {% include 'composition_trend.html' %}
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="name-preview" id="name-preview" role="tooltip" dir="auto" hidden></div>
+  <script src="{{ url_for('static', filename='select-name.js') }}?v=1"></script>
+  <script src="{{ url_for('static', filename='name-preview.js') }}?v=1"></script>
   <script src="{{ url_for('static', filename='sample-report.js') }}?v=1"></script>
-  <script src="{{ url_for('static', filename='sample-atlas.js') }}?v=3"></script>
-  <script src="{{ url_for('static', filename='recipe-sheet.js') }}?v=6"></script>
-  <script src="{{ url_for('static', filename='recipe-reference.js') }}?v=1"></script>
-  <script src="{{ url_for('static', filename='weigh-review.js') }}?v=2"></script>
-  <script src="{{ url_for('static', filename='recipe-planner.js') }}?v=6"></script>
-  <script src="{{ url_for('static', filename='transition-math.js') }}?v=1"></script>
-  <script src="{{ url_for('static', filename='transition-view.js') }}?v=1"></script>
-  <script src="{{ url_for('static', filename='app.js') }}?v=29"></script>
+  <script src="{{ url_for('static', filename='sample-atlas.js') }}?v=5"></script>
+  <script src="{{ url_for('static', filename='recipe-sheet.js') }}?v=7"></script>
+  <script src="{{ url_for('static', filename='recipe-reference.js') }}?v=2"></script>
+  <script src="{{ url_for('static', filename='transition-math.js') }}?v=2"></script>
+  <script src="{{ url_for('static', filename='recipe-batch.js') }}?v=2"></script>
+  <script src="{{ url_for('static', filename='weigh-review.js') }}?v=4"></script>
+  <script src="{{ url_for('static', filename='transition-view.js') }}?v=5"></script>
+  <script src="{{ url_for('static', filename='curve-comparison.js') }}?v=1"></script>
+  <script src="{{ url_for('static', filename='curve-overlay.js') }}?v=1"></script>
+  <script src="{{ url_for('static', filename='curve-compare-view.js') }}?v=1"></script>
+  <script src="{{ url_for('static', filename='composition-trend.js') }}?v=1"></script>
+  <script src="{{ url_for('static', filename='composition-trend-plot.js') }}?v=1"></script>
+  <script src="{{ url_for('static', filename='composition-trend-view.js') }}?v=1"></script>
+  <script src="{{ url_for('static', filename='recipe-workflow.js') }}?v=5"></script>
+  <script src="{{ url_for('static', filename='recipe-planner.js') }}?v=9"></script>
+  <script src="{{ url_for('static', filename='app.js') }}?v=35"></script>
 </body>
 </html>

@@ -52,7 +52,7 @@ def test_latest_dataset_training_uses_tc_k_and_atomic_fractions(tmp_path, monkey
     assert [value for _, value in updates] == sorted(value for _, value in updates)
     metadata = json.loads((tmp_path / "ml/models" / (result["model_key"] + "_metadata.json")).read_text())
     assert metadata["feature_encoding"] == "atomic_fraction"
-    assert metadata["dataset"]["path"] == "superconductors.csv"
+    assert metadata["dataset"] == {"name": "默认数据集", "path": "superconductors.csv"}
     assert result["n_samples_train"] + result["n_samples_test"] == len(pd.read_csv(path)) == 12290
     prediction = ModelService.predict_formula("MgB2", result["model_key"], str(tmp_path))
     assert "predicted_tc" in prediction
@@ -62,12 +62,14 @@ def test_latest_dataset_training_uses_tc_k_and_atomic_fractions(tmp_path, monkey
 def test_custom_dataset_allows_oxygen_and_nonmetal(tmp_path, monkeypatch):
     monkeypatch.setattr(ModelService, "_registry", {})
     monkeypatch.setattr(ModelService, "_active_key", None)
-    path = tmp_path / "custom.csv"
+    path = tmp_path / "含氧与非金属超导体的长文件名.实验室校对稿…第二批.csv"
     path.write_text("formula,Tc\nMgB2,39\nYBa2Cu3O7,90\nH2,0\nB2C,1\nNb,9\nSn,3\n", encoding="utf-8")
     success, result = TrainingService.train(project_root=str(tmp_path), data_path=str(path), n_estimators=10)
     assert success, result
+    assert result["dataset"] == {"name": path.stem, "path": path.name}
+    assert result["name"].endswith(f" · 数据集 {path.stem}")
     prediction = ModelService.predict_formula("YBa2Cu3O7", result["model_key"], str(tmp_path))
     assert "predicted_tc" in prediction
-    assert prediction["reliability"]["details"]["training_proximity"] is None
+    assert 0 <= prediction["reliability"]["details"]["training_proximity"] <= 100
     assert "predicted_tc" in ModelService.predict_formula("H2", result["model_key"], str(tmp_path))
     assert "error" in ModelService.predict_formula("He", result["model_key"], str(tmp_path))

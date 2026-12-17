@@ -133,7 +133,7 @@ const RecipeSheet = (() => {
     if (!close(row.sample_mass_g, feedTotal)) throw new Error('原料与补加总质量不符，请重新计算。');
   }
 
-  function toCsv(plan, offsets, source = null, reviews = null) {
+  function toCsv(plan, offsets, source = null, reviews = null, curves = null) {
     const wanted = new Set(offsets);
     const selected = plan.rows.filter(row => wanted.has(row.offset));
     if (!selected.length || selected.length !== wanted.size) throw new Error('请重新选择要导出的样品。');
@@ -161,6 +161,9 @@ const RecipeSheet = (() => {
     // Preserve both legacy layouts byte-for-byte, including a blank export with only unselected reviews.
     const withActual = !stock && selected.some(r => reviews?.has(r.offset));
     if (withActual) heading.push('实际总质量_g', ...columns('实际_wt_pct', '实际_at_pct'));
+    // A curve-derived Tc50 never replaces a separately entered measurement. Old sheets keep their CSV layout.
+    const withCurves = selected.some(r => curves?.get(r.offset)?.length);
+    if (withCurves) heading.push('R-T曲线次数', '最近曲线_Tc50_K', '最近曲线_来源', '最近曲线_参考下限_K', '最近曲线_参考上限_K');
     // Origin refers to the starting composition, never a measurement of a derived specimen.
     const builtin = Number.isSafeInteger(source) && source >= 2;
     const paper = source === 'paper-ga-in-sn';
@@ -181,6 +184,7 @@ const RecipeSheet = (() => {
       }
       const actual = reviews?.has(row.offset) ? actualComposition(plan, reviews.get(row.offset)) : null;
       const measured = field => elements.map(e => actual?.parts.get(e)[field] ?? '');
+      const history = curves?.get(row.offset), latest = history?.at(-1);
       const weights = stock ? [actual?.total_g, ...definition, actual?.stock_mass_g, ...values('add_g'), ...measured('add_g'),
         ...values('mass_g'), ...measured('mass_g'), ...values('wt_pct'), ...values('at_pct'), ...measured('wt_pct'), ...measured('at_pct')]
         : [...values('mass_g'), ...measured('mass_g'), ...values('wt_pct'), ...values('at_pct')];
@@ -191,7 +195,8 @@ const RecipeSheet = (() => {
         tc !== null ? plan.model.key : '', tc !== null ? plan.model.name : '',
         sourceFile, builtin ? source : paper ? 2 : '', 'periodictable 2.1.0', actual?.note,
         ...(stock ? ['固定原料质量'] : [fixed ? '固定元素质量' : '固定总质量', fixed?.element, fixed?.mass_g]),
-        ...(withActual ? [actual?.total_g, ...measured('wt_pct'), ...measured('at_pct')] : [])];
+        ...(withActual ? [actual?.total_g, ...measured('wt_pct'), ...measured('at_pct')] : []),
+        ...(withCurves ? [history?.length || 0, latest?.tc50, latest?.source, latest?.min, latest?.max] : [])];
     });
     // Limit formatting noise only at export; rounding Number.MAX_VALUE must not emit Infinity.
     const cell = value => {

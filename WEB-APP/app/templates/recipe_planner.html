@@ -1,26 +1,24 @@
-<section class="section" id="section-recipes" aria-labelledby="recipe-heading">
-  <header class="atlas-cover atlas-masthead">
-    <h2 id="recipe-heading">配方设计</h2>
-    <p>调整配比，比较每份用量。</p>
-    <button type="button" class="atlas-chip recipe-jump" id="recipe-jump" hidden>查看称量单 ↓</button>
-  </header>
-
+<section class="section" id="section-recipes" aria-labelledby="page-title">
   <div class="recipe-options-note">
     <span id="recipe-options-status" role="status"></span>
     <button type="button" id="recipe-retry-options" class="text-button" hidden>重新读取选项 →</button>
   </div>
   <div class="recipe-workspace">
     <form id="recipe-form" class="panel recipe-editor" aria-labelledby="recipe-editor-heading" novalidate>
-      <h3 id="recipe-editor-heading" class="panel-title">基准配方 <span class="panel-caption">2–6 种元素</span></h3>
+      <div class="panel-title">
+        <h3 id="recipe-editor-heading">基准配方 <span class="panel-caption">2–6 种元素</span></h3>
+        <button type="button" class="text-button recipe-jump" id="recipe-jump" hidden>查看称量单 ↓</button>
+      </div>
       <div id="recipe-edit-guard" class="notice" hidden>
-        <p id="recipe-edit-hint">有实称记录或未保存的输入，基准配方已锁定。如需保留，请先保存并导出 CSV。</p>
-        <button type="button" id="recipe-unlock" class="btn btn-secondary btn-sm" aria-controls="recipe-editor-fields" aria-describedby="recipe-edit-hint">修改配方…</button>
+        <p id="recipe-edit-hint">配方已锁定。修改会清空实称和曲线；如需保留，请先记入草稿并保存整批文件。</p>
+        <button type="button" id="recipe-unlock" class="btn btn-secondary btn-sm" aria-controls="recipe-editor-fields" aria-describedby="recipe-edit-hint">修改配方</button>
       </div>
       <fieldset id="recipe-editor-fields" aria-labelledby="recipe-editor-heading">
       <div id="recipe-origins">
         <div class="recipe-presets" role="group" aria-label="选择配方起点">
-          <button type="button" id="recipe-example-ga-in" class="atlas-chip">Ga–In 算例</button>
-          <button type="button" id="recipe-example-ga-in-sn" class="atlas-chip">Ga–In–Sn 研究配比</button>
+          <span aria-hidden="true">起点</span>
+          <button type="button" id="recipe-example-ga-in" class="atlas-chip" aria-pressed="true">Ga–In 算例</button>
+          <button type="button" id="recipe-example-ga-in-sn" class="atlas-chip" aria-pressed="false">Ga–In–Sn 研究配比</button>
         </div>
         <p id="recipe-source" class="recipe-source" tabindex="-1"></p>
       </div>
@@ -54,19 +52,17 @@
           <input id="recipe-fixed-mass" type="number" inputmode="decimal" step="any" min="0.000001" max="1000000" aria-describedby="recipe-fixed-hint" required disabled>
         </div>
       </div>
-      <p id="recipe-fixed-hint" hidden>每份固定该元素的克数，总质量按配比换算。</p>
       <fieldset id="recipe-stock-fields" hidden disabled>
         <legend>母体（每份称一次）</legend>
         <div class="recipe-fields">
           <div class="form-group">
             <label for="recipe-stock-definition">母体组成 <small id="recipe-stock-kind" aria-live="polite"></small></label>
-            <input id="recipe-stock-definition" type="text" placeholder="如 Nb₃Sn 或 Ga:In=3:1" maxlength="256" aria-describedby="recipe-stock-syntax" autocomplete="off" spellcheck="false" required>
+            <input id="recipe-stock-definition" type="text" placeholder="Nb₃Sn 或 Ga:In=3:1" maxlength="256" aria-describedby="recipe-stock-syntax" autocomplete="off" spellcheck="false" required>
           </div>
           <div class="form-group">
             <label for="recipe-stock-mass">每份母体质量（g）</label>
-            <input id="recipe-stock-mass" type="number" inputmode="decimal" step="any" min="0.000001" max="1000000" placeholder="如 1.00" required>
+            <input id="recipe-stock-mass" type="number" inputmode="decimal" step="any" min="0.000001" max="1000000" required>
           </div>
-          <small id="recipe-stock-syntax">Ga3In 是原子比 3:1；Ga:In=3:1 是质量比，也可写 Ga:3, In:1，不必合计 100。</small>
           <div id="recipe-target-definition-field" class="form-group full" hidden>
             <label for="recipe-target-definition">目标组成（选填） <small id="recipe-target-kind" aria-live="polite"></small></label>
             <input id="recipe-target-definition" type="text" placeholder="留空沿用母体，不补料" maxlength="256" aria-describedby="recipe-stock-syntax" autocomplete="off" spellcheck="false" disabled>
@@ -77,7 +73,6 @@
               <option value="minimum">最少补料</option>
               <option value="outside">只补母体以外的元素</option>
             </select>
-            <small id="recipe-stock-policy-hint"></small>
           </div>
         </div>
         <div id="recipe-manual-target-field" hidden>
@@ -109,67 +104,87 @@
       </fieldset>
       <p id="recipe-status" class="research-note" role="status"></p>
       <details class="context-help">
-        <summary>称量说明</summary>
+        <summary>配比与批次说明</summary>
         <p id="recipe-source-detail"></p>
-        <p>母体和目标可各自用化学式或质量比。化学式下标表示原子数，支持 Nb₃Sn 和 (Nb0.9Ti0.1)3Sn；质量比表示各元素的相对质量份数。不从合金牌号猜组成。</p>
-        <p id="recipe-basis-hint">手动配比中，wt% 按质量计，at% 按原子数计。切换目标基准会换算百分比并关闭旧梯度，不改变母体。</p>
-        <p>用量按名义质量计算，不计纯度和损耗。表格显示舍入值，CSV 保留更多位数。</p>
-        <p>换算采用 periodictable 2.1.0 原子量表；无标准原子量时使用代表质量数。</p>
-        <p>ΔTc 是同一模型下各份与基准的预测温差，不是实测值。</p>
+        <p id="recipe-basis-hint">wt% 按质量计，at% 按原子数计。切换基准会换算目标百分比并关闭旧梯度，不改变母体。</p>
+        <p id="recipe-fixed-hint" hidden>每份固定该元素的克数，总质量按配比换算。</p>
+        <p id="recipe-stock-syntax">母体和目标各自填写化学式或质量比。Ga3In 的原子比为 3:1，也支持 Nb₃Sn 和 (Nb0.9Ti0.1)3Sn。Ga:In=3:1 或 Ga:3, In:1 是质量比，不必合计 100。合金牌号须给出组成。</p>
+        <p id="recipe-stock-policy-hint" hidden></p>
+        <p>名义用量不计纯度和损耗。表格显示舍入值，CSV 保留更多位数。按 periodictable 2.1.0 原子量换算，无标准原子量时用代表质量数。</p>
+        <p>ΔTc 为相对基准的模型预测温差，不是实测值。手填实测 Tc 与曲线判据分别记录。两份样品都记入实称和曲线后，可在称量单看配比–Tc50 趋势。</p>
+        <p id="recipe-file-hint">实称和曲线不上传、不写入训练数据。保存为 .lmsc.json 可恢复整批；称量 CSV 只导出勾选的样品。</p>
       </details>
     </form>
 
     <section class="panel recipe-sheet" aria-labelledby="recipe-sheet-heading">
       <h3 id="recipe-sheet-heading" class="panel-title" tabindex="-1">称量单 <span class="panel-caption" id="recipe-count"></span></h3>
-      <p id="recipe-empty" class="recipe-placeholder">尚未生成称量单。</p>
+      <div class="recipe-file-tools">
+        <button type="button" id="recipe-batch-open" class="text-button" aria-describedby="recipe-file-hint">打开本地批次</button>
+        <input id="recipe-batch-file" type="file" accept=".json,application/json" aria-label="选择本地批次 JSON 文件" hidden>
+        <button type="button" id="recipe-batch-save" class="btn btn-secondary btn-sm" aria-describedby="recipe-file-status" disabled>保存本批到文件</button>
+        <button type="button" id="recipe-curve-compare" class="text-button" aria-haspopup="dialog" aria-controls="curve-compare-dialog" hidden>对比 R–T 曲线</button>
+        <button type="button" id="recipe-trend-open" class="text-button" aria-haspopup="dialog" aria-controls="recipe-trend-dialog" hidden>配比–Tc50 趋势</button>
+      </div>
+      <p id="recipe-file-status" class="research-note" role="status"></p>
+      <p id="recipe-file-message" class="research-note" role="status"></p>
       <div id="recipe-result" hidden>
         <p id="recipe-summary"></p>
         <p id="recipe-skipped" role="status" hidden></p>
+        <details class="context-help">
+          <summary>天平分度检查</summary>
+          <label for="recipe-division">天平分度值（mg）</label>
+          <input id="recipe-division" type="number" min="0" step="any" inputmode="decimal" aria-describedby="recipe-division-info recipe-division-hint">
+          <p id="recipe-division-info">只比较相邻样品的计划投料差，低于一格时在样品行提示；不舍入称量单，不估算测量误差。</p>
+          <p id="recipe-division-hint" role="status"></p>
+        </details>
         <div class="recipe-table-scroll" tabindex="0" role="region" aria-label="分份称量明细，可横向滚动">
           <table id="recipe-table"></table>
         </div>
+        <div id="recipe-review-home">
         <details id="recipe-review" class="context-help">
           <summary>实称复核 <span id="recipe-review-count" class="panel-caption"></span></summary>
-          <p id="recipe-review-hint">实称记录只留在本页，不上传、不写入训练数据。修改配方、重新生成或刷新前，请先保存本份，再勾选需保留的样品并导出 CSV。</p>
+          <p id="recipe-review-hint">切换样品前先记入或撤销修改；刷新前保存本批到文件。</p>
           <div class="form-group"><label for="recipe-review-specimen">复核样品</label><select id="recipe-review-specimen" aria-describedby="recipe-review-hint" disabled></select></div>
           <form id="recipe-review-form" autocomplete="off" novalidate>
-            <div id="recipe-review-masses" class="recipe-review-fields"></div>
+            <p id="recipe-review-feed-hint"></p>
+            <div id="recipe-review-masses" class="recipe-review-fields" role="group" aria-labelledby="recipe-review-feed-hint"></div>
             <div class="recipe-review-fields">
               <div class="form-group"><label for="recipe-review-experiment">实验编号（可选）</label><input id="recipe-review-experiment" type="text" maxlength="80"></div>
-              <div class="form-group"><label for="recipe-review-tc">实测 Tc（K，可选）</label><input id="recipe-review-tc" type="number" min="0" step="any" inputmode="decimal" placeholder="未测请留空"></div>
-              <div class="form-group full"><label for="recipe-review-note">实测判据 / 备注（可选）</label><input id="recipe-review-note" type="text" maxlength="160" placeholder="例如：50% Rn"></div>
+              <div class="form-group"><label for="recipe-review-tc">手填实测 Tc（K，可选）</label><input id="recipe-review-tc" type="number" min="0" step="any" inputmode="decimal"></div>
+              <div class="form-group full"><label for="recipe-review-note">实测判据 / 备注（可选）</label><input id="recipe-review-note" type="text" maxlength="160" placeholder="50% Rn"></div>
             </div>
             <div class="recipe-review-actions">
-              <button type="submit" id="recipe-review-save" class="btn btn-secondary btn-sm">保存本份复核</button>
+              <button type="submit" id="recipe-review-save" class="btn btn-primary btn-sm" aria-describedby="recipe-review-hint">记入本批</button>
               <button type="button" id="recipe-review-reset" class="text-button" hidden>撤销修改</button>
-              <button type="button" id="recipe-review-delete" class="text-button" hidden>删除本份记录</button>
+              <button type="button" id="recipe-review-delete" class="text-button" hidden>删除本份实称记录</button>
             </div>
           </form>
           <p id="recipe-review-status" class="research-note" role="status"></p>
           <div id="recipe-review-result" hidden>
             <p id="recipe-review-total"></p>
-            <div class="recipe-table-scroll" tabindex="0" role="region" aria-label="本份已保存的实称对照，可横向滚动">
+            <div class="recipe-table-scroll" tabindex="0" role="region" aria-label="本份已记入本批的实称对照，可横向滚动">
               <table class="recipe-review-table">
-                <caption>目标 → 实际；差值为实际减目标（g 或百分点）。实际比例由实称投料换算，并非成品的成分测定。</caption>
+                <caption>目标 → 实称投料折算（非成品测定）；Δ = 实际 − 目标（g 或百分点）。</caption>
                 <thead><tr><th scope="col">元素</th><th scope="col">质量（g）</th><th scope="col">wt.%</th><th scope="col">at.%</th></tr></thead>
                 <tbody id="recipe-review-comparison"></tbody>
               </table>
             </div>
           </div>
         </details>
+        </div>
         <div class="recipe-line recipe-export-line">
           <div><strong id="recipe-selection" role="status"></strong><p id="recipe-totals"></p></div>
           <button type="button" id="recipe-export" class="btn btn-secondary btn-sm" disabled>导出所选称量 CSV ↓</button>
         </div>
-      </div>
-      <div class="recipe-model-block">
-        <div class="recipe-model-actions">
-          <div class="form-group"><label for="recipe-model">预测模型（可选）</label><select id="recipe-model" disabled><option value="">等待读取</option></select></div>
-          <button type="button" id="recipe-predict" class="btn btn-secondary" disabled>预测各份 Tc</button>
+        <div class="recipe-model-block">
+          <div class="recipe-model-actions">
+            <div class="form-group"><label for="recipe-model">预测模型（可选）</label><select id="recipe-model" disabled><option value="">等待读取</option></select></div>
+            <button type="button" id="recipe-predict" class="btn btn-secondary" disabled>预测各份 Tc</button>
+          </div>
+          <p id="recipe-no-model" hidden><button type="button" class="text-button" id="recipe-train" data-open-tab="train">前往训练 →</button></p>
         </div>
-        <p id="recipe-no-model" hidden><button type="button" class="text-button" id="recipe-train" data-open-tab="train">前往训练 →</button></p>
-        <p class="research-note" id="recipe-prediction-status" role="status"></p>
       </div>
+      <p class="research-note" id="recipe-prediction-status" role="status"></p>
     </section>
   </div>
   {% include 'recipe_reference.html' %}

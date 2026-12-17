@@ -1,22 +1,34 @@
 /* The curve, reference band and threshold symbols also differ in shape / line style. */
 #section-transition { --rt-marker: #885015; --rt-band: #dfede6; }
 :root[data-theme="dark"] #section-transition { --rt-marker: #f6c284; --rt-band: #2b4439; }
-.rt-layout { display: grid; grid-template-columns: minmax(305px, .78fr) minmax(0, 1.22fr); gap: 18px; align-items: start; }
-.rt-layout > .panel { min-width: 0; }
+.rt-sample { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 18px; padding: 14px 18px; margin-bottom: 18px; border-inline-start: 3px solid var(--primary); background: var(--primary-dim); border-radius: 0 10px 10px 0; }
+.rt-sample h3 { font-size: 1.05rem; overflow-wrap: anywhere; scroll-margin-top: 96px; }
+.rt-reader-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; max-width: 100%; }
+#rt-attach, #rt-back { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+#rt-attach-note:empty { display: none; }
+#rt-attach-note:not(:empty) { margin: 0 0 12px; }
+.rt-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.rt-input-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); gap: 16px; align-items: start; }
+.rt-layout > .panel, .rt-input-grid > div { min-width: 0; }
 .rt-panel-head, .rt-actions, .rt-legend { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
 .rt-panel-head { justify-content: space-between; margin-bottom: 16px; }
 .rt-panel-head .panel-title { margin: 0; }
 .rt-tag { padding: 4px 10px; background: var(--primary-dim); color: var(--primary); border-radius: 20px; font-size: .8rem; font-weight: 600; }
-.rt-hint, .rt-status, .rt-empty p, .rt-source { font-size: .9rem; color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; }
+.rt-hint, .rt-status, .rt-source { font-size: .9rem; color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; }
 #rt-input { font: .95rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; tab-size: 6; }
-.rt-file-field, .rt-reference, .rt-actions { margin-top: 18px; }
-#rt-file { width: 100%; min-width: 0; max-width: 100%; color: var(--muted); font: inherit; font-size: .9rem; }
-#rt-file::file-selector-button { padding: 6px 11px; margin-inline-end: 8px; min-height: 40px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; }
-#rt-file:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+.rt-file-field, .rt-actions { margin-top: 16px; }
+.rt-file-field { position: relative; }
+#rt-file { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#rt-file + label { align-self: flex-start; max-width: 100%; }
+#rt-file:focus-visible + label { outline: 2px solid var(--primary); outline-offset: 3px; }
+#rt-file:disabled + label { opacity: .5; cursor: not-allowed; }
+#rt-file[aria-invalid="true"] + label { border-color: var(--danger); }
+#rt-file-name { white-space: pre-wrap; }
+#rt-file-name:empty { display: none; }
 #rt-limit a { text-decoration: underline; text-underline-offset: .16em; }
 .rt-reference { padding: 10px 12px 12px; min-width: 0; border: 1px solid var(--border); border-radius: 10px; }
 .rt-reference legend { padding: 0 6px; font-size: 1rem; font-weight: 600; }
-.rt-bounds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.rt-bounds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .rt-bounds input { min-width: 0; }
 .rt-actions .btn { min-height: 44px; }
 #rt-analyze { min-width: 6em; }
@@ -24,12 +36,10 @@
 .rt-status[data-error="true"] { color: var(--danger); }
 .rt-editor [aria-invalid="true"] { border-color: var(--danger); }
 #rt-result-heading { scroll-margin-top: 96px; }
-.rt-empty { padding: clamp(18px, 2.8vw, 36px); border: 1px dashed var(--border); border-radius: 12px; background: var(--surface-2); }
-.rt-empty p { margin-top: 6px; }
 .rt-readings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 12px 0 8px; }
 .rt-readings > div { padding: 10px 12px; border-inline-start: 3px solid var(--border); background: var(--surface-2); border-radius: 0 8px 8px 0; }
 .rt-readings > div:first-child { border-color: var(--primary); }
-.rt-readings dt, .rt-legend, .rt-table caption small { font-size: .83rem; color: var(--muted); }
+.rt-readings dt, .rt-legend { font-size: .83rem; color: var(--muted); }
 .rt-readings dd { font-size: clamp(1.2rem, 1.6vw, 1.55rem); font-weight: 650; overflow-wrap: anywhere; }
 .rt-readings dd, #rt-window, .rt-table, .rt-axis-label { font-variant-numeric: tabular-nums; }
 .rt-figure { margin: 16px 0; }
@@ -53,7 +63,6 @@
 .rt-key-normal { border-top: 2px dashed var(--muted); }
 .rt-table { width: 100%; border-collapse: collapse; text-align: right; font-size: .95rem; }
 .rt-table caption { padding: 4px 0 8px; text-align: left; font-weight: 600; }
-.rt-table caption small { font-weight: 400; margin-inline-start: 6px; }
 .rt-table th, .rt-table td { padding: 8px 5px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .rt-table th:first-child { text-align: left; }
 .rt-table thead { color: var(--muted); background: var(--surface-2); font-size: .84rem; }
@@ -63,7 +72,9 @@
 .rt-advisory { margin-top: 14px; padding: 10px 12px; border-inline-start: 3px solid var(--rt-marker); background: var(--surface-2); font-size: .9rem; }
 .rt-advisory ul { padding-inline-start: 1.3em; overflow-wrap: anywhere; }
 .rt-caution { margin-top: 12px; }
-@media (max-width: 1140px) { .rt-layout { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+@media (min-width: 1141px) {
+  .rt-layout:has(> .rt-reader:not([hidden])) { grid-template-columns: minmax(305px, .78fr) minmax(0, 1.22fr); gap: 18px; }
+}
 @media (max-width: 480px) {
   .rt-layout > .panel { padding: 16px; }
   .rt-bounds input, #rt-input { font-size: 1rem; }
@@ -71,4 +82,4 @@
   .rt-readings > div { padding-inline: 8px; }
   .rt-table { table-layout: fixed; }
 }
-@media (pointer: coarse) { #section-transition :is(button, summary), #rt-file::file-selector-button { min-height: 44px; } }
+@media (pointer: coarse) { #section-transition :is(button, summary), #rt-file + label { min-height: 44px; } }

@@ -111,6 +111,27 @@ def test_no_key_batch_keeps_initial_default_if_active_switches(client, save_mode
     assert [(r["model_key"], r["predicted_tc"]) for r in results] == [("ET_web", 22)] * 2
 
 
+def test_repeated_batch_formulas_share_inference_but_keep_all_rows_and_errors(client, monkeypatch):
+    calls = []
+
+    def predict(formula, key, root):
+        calls.append((formula, key))
+        return {"formula": formula, **({"predicted_tc": 0} if formula == "Nb3Sn" else {"error": "无效"})}
+
+    monkeypatch.setattr(ModelService, "predict_formula", predict)
+    payload = {"formulas": [" Nb3Sn ", "bad!", "Nb3Sn", "bad!"], "model_key": "local"}
+    results = client.post("/api/batch_predict", json=payload).json["results"]
+    assert [r["formula"] for r in results] == ["Nb3Sn", "bad!", "Nb3Sn", "bad!"]
+    assert results[0] == results[2] and results[0]["predicted_tc"] == 0
+    assert results[1] == results[3] and "error" in results[1]
+    assert calls == [("Nb3Sn", "local"), ("bad!", "local")]
+    payload["model_key"] = "other"
+    client.post("/api/batch_predict", json=payload)
+    assert calls[-2:] == [("Nb3Sn", "other"), ("bad!", "other")]
+    assert client.post("/api/batch_predict", json={"formulas": ["Nb3Sn"] * 1001}).status_code == 400
+    assert len(calls) == 4
+
+
 def test_missing_key_does_not_borrow_active_or_family_model(client, save_model):
     save_model("ET_web", 22)
     assert client.post("/api/models/ET_web/load").status_code == 200

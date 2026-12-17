@@ -2,6 +2,15 @@
 const TransitionMath = (() => {
   const MAX_BYTES = 1024 * 1024, MAX_POINTS = 10000;
   const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+  const DEMO_POINTS = [[2, 0], [3, 0], [4, .2], [5, .6], [6, 1], [7, 1], [8, 1]];
+  const demo = Object.freeze({label: '合成演示（非实测）', text: ['T_K,R_ohm', ...DEMO_POINTS.map(pair => pair.join(','))].join('\n')});
+
+  // Use only the reserved label or an exact match to the bundled example's validated, ascending points.
+  // A filename, the apparent transition shape, or its agreement with a prediction is not provenance.
+  function isDemo(points, source) {
+    return source?.trim() === demo.label || points.length === DEMO_POINTS.length &&
+      points.every(({t, r}, i) => t === DEMO_POINTS[i][0] && r === DEMO_POINTS[i][1]);
+  }
 
   function oversized(text) {
     if (text.length > MAX_BYTES) return true;
@@ -15,7 +24,7 @@ const TransitionMath = (() => {
     return false;
   }
 
-  function ascending(points) {
+  function orderedSweep(points) {
     if (!Array.isArray(points) || points.length < 3) throw new Error('一次扫描至少需要 3 个实测点。');
     if (points.length > MAX_POINTS) throw new Error('一次扫描不能超过 10000 个实测点。');
     let direction = 0;
@@ -29,7 +38,7 @@ const TransitionMath = (() => {
       if (direction && step !== direction) throw new Error(`第 ${i + 1} 个点的温度发生折返，请分开输入升温和降温扫描。`);
       direction = step;
     }
-    return direction < 0 ? points.slice().reverse() : points;
+    return direction < 0 ? {points: points.slice().reverse(), direction: 'cooling'} : {points, direction: 'warming'};
   }
 
   function unquote(field) {
@@ -44,7 +53,7 @@ const TransitionMath = (() => {
     return n === 0 && /[1-9]/.test(s.split(/[eE]/, 1)[0]) ? NaN : n;
   }
 
-  function parse(text) {
+  function parseSweep(text) {
     if (typeof text !== 'string') throw new Error('请输入两列温度和电阻文本。');
     if (oversized(text)) throw new Error('输入文本不能超过 1 MiB（按 UTF-8 字节计）。');
     const points = [], lines = text.replace(/^\uFEFF/, '').split(/\r\n?|\n/);
@@ -68,8 +77,10 @@ const TransitionMath = (() => {
       if (points.length === MAX_POINTS) throw new Error('一次扫描不能超过 10000 个实测点。');
       points.push({t, r});
     }
-    return ascending(points);
+    return orderedSweep(points);
   }
+
+  function parse(text) { return parseSweep(text).points; }
 
   // Compensated sum of actual readings, not a temperature-weighted or interpolated mean.
   function mean(ref) {
@@ -128,7 +139,7 @@ const TransitionMath = (() => {
   }
 
   function analyze(points, refMin, refMax) {
-    const sweep = ascending(points);
+    const {points: sweep} = orderedSweep(points);
     if (!Number.isFinite(refMin) || !Number.isFinite(refMax) || refMin >= refMax) {
       throw new Error('正常态区间须为有限温度（K），且下限必须小于上限。');
     }
@@ -157,7 +168,7 @@ const TransitionMath = (() => {
     return {normal, refCount: ref.length, tc10, tc50, tc90, width, notes};
   }
 
-  return Object.freeze({ parse, analyze });
+  return Object.freeze({ parse, parseSweep, analyze, isDemo, demo });
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = TransitionMath;

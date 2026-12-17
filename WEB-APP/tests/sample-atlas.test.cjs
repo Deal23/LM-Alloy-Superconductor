@@ -14,7 +14,7 @@ function workspace(fetchSamples) {
       addEventListener(name, callback) { this.events[name] = callback; },
       setAttribute(k, v) { this.attributes[k] = v; }, getAttribute(k) { return this.attributes[k]; },
       setCustomValidity(message) { this.validityMessage = message; }, reportValidity() {},
-      focus() {}, select() {}, querySelector() { return null; },
+      focus() { this.focused = true; }, select() {}, querySelector() { return null; },
     });
     return elements.get(id);
   }
@@ -85,8 +85,21 @@ test('shortlist retains separate source rows across pages but transfers only new
   assert.equal(requests.length, 2); // no prediction or training request
 });
 
+test('the comparison board and its jump appear with a pick; removing the last row returns keyboard focus', async () => {
+  const { $, open, pick, remove } = workspace(() => page([row(7, 'Ga')]));
+  await open();
+  for (const id of ['sample-board', 'sample-jump-board']) assert.equal($(id).hidden, true);
+  assert.equal($('sample-selected').innerHTML, '');
+  pick(7);
+  for (const id of ['sample-board', 'sample-jump-board']) assert.equal($(id).hidden, false);
+  assert.match($('sample-selected').innerHTML, /CSV 第 7 行/);
+  remove(7); assert.equal($('sample-board').hidden, true); assert.ok($('sample-results-title').focused);
+});
+
 test('filter help keeps the CSV source, temperature column and row convention available on demand', () => {
   const html = fs.readFileSync(path.join(__dirname, '../app/templates/sample_atlas.html'), 'utf8');
+  assert.doesNotMatch(html, /atlas-masthead/);
+  assert.match(html, /<aside\b[^>]*id="sample-board"[^>]*\bhidden\b/);
   const source = [...html.matchAll(/<details\b([^>]*)>(.*?)<\/details>/gs)]
     .find(([, , body]) => body.includes('data/superconductors.csv'));
   assert.ok(source, 'CSV provenance is inside a disclosure');
@@ -131,10 +144,13 @@ test('distinguishes no matches from an unavailable data source and allows retry'
   const { $, open } = workspace(() => { if (fail) throw Error('内置数据文件不存在'); return page([]); });
   await open();
   assert.equal($('sample-status').textContent, '内置数据文件不存在');
+  assert.equal($('sample-status').getAttribute('data-error'), 'true');
   assert.match($('sample-cards').innerHTML, /data-sample-retry/);
   fail = false;
   await $('sample-cards').events.click({target: {closest: s => s === '[data-sample-retry]'}});
-  assert.match($('sample-cards').innerHTML, /没有符合条件的记录/);
+  assert.match($('sample-status').textContent, /没有符合条件的记录/);
+  assert.match($('sample-cards').innerHTML, /data-sample-reset/);
+  assert.equal($('sample-status').getAttribute('data-error'), 'false');
   assert.equal($('sample-pagination').hidden, true);
   assert.equal($('sample-export').disabled, true);
 });

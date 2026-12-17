@@ -2,18 +2,22 @@
   <summary>同体系数据参照</summary>
   <div class="form-grid recipe-model-actions">
     <div class="form-group">
-      <label for="recipe-reference-candidate">称量单中的候选</label>
+      <label for="recipe-reference-candidate">候选样品</label>
       <select id="recipe-reference-candidate" aria-describedby="recipe-reference-hint" disabled><option value="">请先生成称量单</option></select>
     </div>
     <button type="button" id="recipe-reference-search" class="btn btn-secondary" aria-controls="recipe-reference-result" disabled>查找参考记录</button>
   </div>
-  <details class="context-help"><summary>匹配规则</summary><p id="recipe-reference-hint">只比较内置表中非零元素完全相同的记录。将两边的原子百分比归一至 100，各元素之差的绝对值之和除以 2 即为距离；0 表示组成相同。距离相差不超过 10⁻⁸ 原子百分点视为并列。记录 Tc 来自 <code>data/superconductors.csv</code>，不是该候选的实测值。</p></details>
   <p class="research-note" id="recipe-reference-status" role="status"></p>
   <div id="recipe-reference-result" class="table-scroll" hidden>
     <table class="data-table">
-      <caption>最近的内置记录（最多 3 条）</caption>
+      <caption>最近的内置记录（非本样品实测）</caption>
       <thead><tr><th scope="col">CSV 行号</th><th scope="col">记录配方</th><th scope="col">记录 Tc（K）</th></tr></thead>
       <tbody id="recipe-reference-samples"></tbody>
     </table>
   </div>
+  <details class="context-help">
+    <summary>匹配规则与来源</summary>
+    <p id="recipe-reference-hint">只比较非零元素完全相同的记录。双方各归一至 100 at%，距离为各元素含量差的绝对值之和的一半。0 表示组成相同；距离相差不超过 10⁻⁸ 原子百分点视为并列。</p>
+    <p>最多列出 3 条，记录 Tc 来自 <code>data/superconductors.csv</code>。</p>
+  </details>
 </details>

@@ -177,10 +177,9 @@ a {
 .page-title {
   font-size: 1.05rem;
   font-weight: 600;
+  display: block;
   max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .model-pill {
@@ -194,17 +193,11 @@ a {
   font-size: 0.75rem;
   color: var(--muted);
   max-width: min(380px, 40vw);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   flex: 0 0 auto;
   min-width: 0;
 }
 
 .model-pill span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   display: block;
   min-width: 0;
   flex: 1;
@@ -280,9 +273,7 @@ a {
   font-size: 1.4rem;
   font-weight: 700;
   color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   line-height: 1.2;
 }
 
@@ -447,9 +438,7 @@ select option {
   font-weight: 700;
   color: var(--text);
   font-family: "SF Mono", Consolas, monospace;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   max-width: 100%;
 }
 
@@ -457,9 +446,7 @@ select option {
   font-size: 1.8rem;
   font-weight: 600;
   color: var(--primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .badge {
@@ -508,9 +495,7 @@ select option {
   font-size: 1.05rem;
   font-weight: 700;
   margin-top: 4px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 /* Tables */
@@ -661,14 +646,6 @@ select option {
   opacity: 0.5;
 }
 
-/* Metric truncation */
-.card .value,
-.metric-box .num {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* Small buttons */
 .btn-sm {
   padding: 6px 12px;
@@ -696,9 +673,7 @@ select option {
   font-weight: 600;
   margin-bottom: 12px;
   color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .plot-body {
@@ -828,9 +803,6 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible, summary:focus-v
 .quick-predict:focus-within { border-color: var(--primary); }
 .quick-predict:has(input:focus-visible) { outline: 3px solid var(--primary); outline-offset: 2px; }
 .quick-predict .btn { flex-shrink: 0; font-size: 0.85rem; }
-.example-row, .suggestion-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.75rem; color: var(--muted); margin-top: 14px; }
-.example-chip, .text-chip { cursor: pointer; border: 1px solid var(--border); border-radius: 6px; padding: 4px 9px; color: var(--muted); background: var(--surface); font-size: 0.72rem; }
-.example-chip:hover, .text-chip:hover { border-color: var(--primary); color: var(--primary); }
 .stat-card { position: relative; }
 .stat-card h3 { font-size: 0.8rem; letter-spacing: 0; }
 .stat-card .value { margin-top: 17px; font-size: 1.65rem; font-variant-numeric: tabular-nums; }
@@ -855,9 +827,9 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible, summary:focus-v
 .analysis-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 16px; }.analysis-grid .panel { margin-bottom: 0; }.analysis-chart { min-height: 80px; color: var(--muted); font-size: .8rem; }.analysis-grid + .legacy-viz { margin-top: 20px; }.legacy-viz > summary { cursor: pointer; font-weight: 600; }.legacy-viz[open] > summary { margin-bottom: 20px; }
 .phase-image-wrap { margin-top: 20px; border: 1px solid var(--border); border-radius: 10px; background: white; text-align: center; }.phase-image-wrap img { max-width: 100%; max-height: 720px; object-fit: contain; }
 .notice { display: flex; justify-content: space-between; align-items: center; gap: 14px; background: var(--primary-dim); border: 1px solid var(--border); border-radius: 10px; padding: 14px 18px; margin-bottom: 20px; font-size: 0.8rem; }
-.history-list { display: flex; gap: 8px; flex-wrap: wrap; }.history-item { display: flex; gap: 14px; align-items: center; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; cursor: pointer; color: var(--text); font-size: 0.8rem; }.history-item span { color: var(--primary); }
+.history-list { display: flex; gap: 8px; flex-wrap: wrap; }.history-item { display: flex; min-width: 0; max-width: 100%; overflow-wrap: anywhere; text-align: start; gap: 14px; align-items: center; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; cursor: pointer; color: var(--text); font-size: 0.8rem; }.history-item span { color: var(--primary); }
 .batch-toolbar { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }.batch-summary { font-size: 0.85rem; color: var(--muted); }.batch-summary strong { color: var(--text); }
-.chart-wrap { margin: 16px 0 24px; padding: 18px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }.chart-title { font-size: 0.78rem; color: var(--muted); margin-bottom: 12px; }.comparison-row { display: grid; grid-template-columns: minmax(70px, 130px) 1fr 66px; gap: 12px; align-items: center; margin: 10px 0; font-size: 0.78rem; }.comparison-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }.comparison-track { height: 8px; background: var(--border); border-radius: 20px; overflow: hidden; }.comparison-bar { height: 100%; border-radius: inherit; background: var(--primary); }.comparison-value { text-align: right; font-variant-numeric: tabular-nums; }
+.chart-wrap { margin: 16px 0 24px; padding: 18px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }.chart-title { font-size: 0.78rem; color: var(--muted); margin-bottom: 12px; }.comparison-row { display: grid; grid-template-columns: minmax(70px, 130px) 1fr 66px; gap: 12px; align-items: center; margin: 10px 0; font-size: 0.78rem; }.comparison-name { min-width: 0; }.comparison-track { height: 8px; background: var(--border); border-radius: 20px; overflow: hidden; }.comparison-bar { height: 100%; border-radius: inherit; background: var(--primary); }.comparison-value { text-align: right; font-variant-numeric: tabular-nums; }
 .table-scroll { overflow: auto; overscroll-behavior-x: contain; }.data-table td { overflow-wrap: anywhere; }.data-table td:last-child { min-width: 120px; }
 .data-table { font-variant-numeric: tabular-nums; }
 #models-table { min-width: 960px; }

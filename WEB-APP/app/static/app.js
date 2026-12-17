@@ -102,8 +102,7 @@ async function loadResourceInfo() {
     const cpus = machineResources.logical_cpus;
     const memory = machineResources.memory_bytes ? `${(machineResources.memory_bytes / 1073741824).toFixed(1)} GB 内存` : '内存信息不可用';
     const host = `本机 ${cpus} 逻辑核 · ${memory}`;
-    $('train-resource').textContent = `${host} · 训练最多使用 ${cpus} 核，内存随数据及树规模变化 · 用时：训练后估算`;
-    $('dash-train-resource').textContent = `${host} · 最多使用 ${cpus} 核 · 用时：训练中估算`;
+    $('train-resource').textContent = $('dash-train-resource').textContent = `${host} · 剩余用时在训练中估算`;
     $('batch-resource').textContent = `${host} · 批量预测逐批运行 · 用时：首批完成后估算`;
     $('workflow-resource').textContent = `${host} · 筛选最多使用 ${Math.min(4, cpus)} 个工作进程，内存随模型和任务变化 · 用时：运行中估算`;
     $('viz-resource').textContent = `${host} · 图表逐张生成 · 用时：首张完成后估算`;
@@ -120,6 +119,20 @@ function formatMetric(value, digits = 3) {
   const fixed = n.toFixed(digits);
   const trimmed = fixed.includes('.') ? fixed.replace(/\.?0+$/, '') : fixed;
   return trimmed;
+}
+
+function recordedNumber(value, digits = 3, unit = '') {
+  if (!Number.isFinite(value)) return '未记录';
+  const formatted = formatMetric(value, digits);
+  return (value !== 0 && Number(formatted) === 0 ? value.toExponential(2) : formatted) + unit;
+}
+
+function recordedR2(metrics) {
+  return metrics?.R2 === null ? '不可计算' : recordedNumber(metrics?.R2);
+}
+
+function metricRow(entries) {
+  return `<div class="metric-row">${entries.map(([label, value]) => `<div class="metric-box" title="${escapeHtml(value)}"><div class="label">${escapeHtml(label)}</div><div class="num">${escapeHtml(value)}</div></div>`).join('')}</div>`;
 }
 
 let toastTimer;
@@ -161,7 +174,7 @@ function setLoading(btn, loading = true, text = '') {
   btn.setAttribute('aria-busy', String(loading));
   if (loading) {
     btn.dataset.originalText = btn.textContent;
-    btn.innerHTML = `<span class="spinner"></span> ${text || '处理中...'}`;
+    btn.innerHTML = `<span class="spinner"></span> ${text || '处理中'}`;
   } else {
     btn.textContent = btn.dataset.originalText || btn.textContent;
   }
@@ -178,6 +191,11 @@ function closeHelp(except = null) {
 function switchTab(name, initial = false) {
   if (!$(`section-${name}`)) name = 'dashboard';
   const changed = state.currentTab !== name;
+  if (changed && state.currentTab === 'transition' && typeof TransitionView !== 'undefined' && !TransitionView.leaveSample()) {
+    if (window.location.hash !== '#transition') history.replaceState(null, '', '#transition');
+    return;
+  }
+  if (changed && state.currentTab === 'recipes' && typeof RecipeWorkflow !== 'undefined') RecipeWorkflow.closeAnalyses();
   if (changed) closeHelp();
   state.currentTab = name;
 
@@ -192,7 +210,6 @@ function switchTab(name, initial = false) {
 
   const titleText = name === 'visualization' ? '数据集 / 可视化分析' : (nav?.dataset.title || nav?.textContent?.trim() || '');
   $('page-title').textContent = titleText;
-  $('page-title').title = titleText;
 
   // Close mobile sidebar
   setSidebarOpen(false);
@@ -242,18 +259,15 @@ function renderStatus() {
   const badge = pill.querySelector('.dot');
   const text = pill.querySelector('span:not(.dot)');
 
+  pill.removeAttribute('title'); // A previous connection error may have set a diagnostic title.
   if (state.model.loaded) {
     pill.classList.remove('loading');
     badge.style.background = 'var(--success)';
-    const r2 = state.model.metrics?.R2;
-    const label = state.model.name + (Number.isFinite(r2) ? ` · R² ${formatMetric(r2, 3)}` : '');
-    text.textContent = label;
-    pill.title = label;
+    text.textContent = state.model.name || state.model.key || '已加载';
   } else {
     pill.classList.add('loading');
     badge.style.background = 'var(--warning)';
     text.textContent = state.model.name || '未加载';
-    pill.title = text.textContent;
   }
 
   // Don't fill the first visit with empty model metrics.
@@ -261,11 +275,11 @@ function renderStatus() {
   const cardName = $('dash-model-name');
   const cardR2 = $('dash-model-r2');
   const cardRmse = $('dash-model-rmse');
-  const cardFeat = $('dash-model-features');
-  if (cardName) { cardName.textContent = state.model.name || '-'; cardName.title = cardName.textContent; }
-  if (cardR2) { cardR2.textContent = formatMetric(state.model.metrics?.R2, 3); cardR2.title = cardR2.textContent; }
-  if (cardRmse) { cardRmse.textContent = formatMetric(state.model.metrics?.RMSE, 3); cardRmse.title = cardRmse.textContent; }
-  if (cardFeat) { cardFeat.textContent = state.model.features_count ?? '-'; cardFeat.title = cardFeat.textContent; }
+  const cardMae = $('dash-model-group-mae');
+  if (cardName) cardName.textContent = state.model.name || '-';
+  if (cardR2) cardR2.textContent = recordedR2(state.model.metrics);
+  if (cardRmse) cardRmse.textContent = recordedNumber(state.model.metrics?.RMSE);
+  if (cardMae) cardMae.textContent = recordedNumber(state.model.metrics?.group_MAE);
 }
 
 async function loadModelOptions(selectId, selected, availableOptions) {
@@ -282,8 +296,7 @@ async function loadModelOptions(selectId, selected, availableOptions) {
     options.forEach(opt => {
       const el = document.createElement('option');
       el.value = opt.key;
-      el.textContent = opt.name;
-      el.title = opt.key;
+      el.textContent = opt.name || opt.key;
       select.appendChild(el);
     });
     if (selected && options.some(o => o.key === selected)) {
@@ -323,6 +336,8 @@ function syncModelSelects() {
     const sel = $(id);
     if (sel && [...sel.options].some(o => o.value === key)) sel.value = key;
   });
+  // Updating .value in code doesn't fire a native selection event.
+  document.dispatchEvent(new Event('lmsc:models-synced'));
 }
 
 async function refreshAllModelSelects() {
@@ -423,13 +438,21 @@ function handleSortModels(field) {
   renderModels();
 }
 
+const MODEL_COMPARE_LIMIT = 4;
+
 function updateBatchBar() {
   const bar = $('models-batch-bar');
   const countEl = $('models-selected-count');
   if (!bar) return;
   const n = state.modelsSelected.size;
   bar.style.display = n > 0 ? 'flex' : 'none';
-  if (countEl) countEl.textContent = `已选 ${n} 个模型`;
+  const overLimit = n > MODEL_COMPARE_LIMIT;
+  if (countEl) countEl.textContent = `已选 ${n} 个模型` + (overLimit ? ` · 对比最多 ${MODEL_COMPARE_LIMIT} 个` : '');
+  const compare = $('btn-models-compare');
+  if (compare) {
+    compare.hidden = n < 2;
+    compare.disabled = n < 2 || overLimit;
+  }
   const selectAll = $('models-select-all');
   if (selectAll) {
     selectAll.checked = state.models.length > 0 && n === state.models.length;
@@ -451,20 +474,17 @@ function renderModels() {
   tbody.innerHTML = sorted.map(m => {
     const created = m.created_at ? m.created_at.replace('T', ' ').slice(0, 16) : '-';
     const dataset = m.dataset?.name || (m.dataset?.path ? m.dataset.path.split('/').pop() : '-');
-    const hp = m.hyperparameters || {};
-    const paramsText = Object.entries(hp).filter(([, v]) => v !== null && v !== undefined && v !== '')
-      .map(([k, v]) => `${k}=${v}`).join(', ');
-    const title = `Key: ${m.key}\n参数: ${paramsText || '-'}\n特征数: ${m.feature_count}\n文件大小: ${formatBytes(m.file_size)}\n训练样本: ${m.train_info?.n_samples_train ?? '-'}\n测试样本: ${m.train_info?.n_samples_test ?? '-'}`;
     const checked = state.modelsSelected.has(m.key) ? 'checked' : '';
+    const choiceLabel = m.name && m.name !== m.key ? `${m.name}（${m.key}）` : m.key;
     return `
     <tr style="${m.key === activeKey ? 'outline:2px solid var(--primary);outline-offset:-2px' : ''}">
-      <td><input type="checkbox" class="model-check" data-key="${escapeHtml(m.key)}" aria-label="选择 ${escapeHtml(m.name)}" ${checked}></td>
-      <td title="${escapeHtml(title)}">${escapeHtml(m.name)}${m.key === activeKey ? ' <span class="badge badge-success">当前</span>' : ''}</td>
+      <td><input type="checkbox" class="model-check" data-key="${escapeHtml(m.key)}" aria-label="选择 ${escapeHtml(choiceLabel)}" ${checked}></td>
+      <td><span class="list-name" data-full-name>${escapeHtml(m.name || m.key)}</span>${m.key === activeKey ? ' <span class="badge badge-success">当前</span>' : ''}</td>
       <td>${escapeHtml(m.type)}</td>
-      <td>${created}</td>
-      <td>${formatMetric(m.metrics?.R2, 3)}</td>
-      <td>${formatMetric(m.metrics?.RMSE, 3)}</td>
-      <td title="${escapeHtml(m.dataset?.path || '')}">${escapeHtml(dataset)}</td>
+      <td>${escapeHtml(created)}</td>
+      <td>${recordedR2(m.metrics)}</td>
+      <td>${recordedNumber(m.metrics?.RMSE)}</td>
+      <td><span class="list-name" data-full-name>${escapeHtml(dataset)}</span></td>
       <td>
         <button type="button" class="btn btn-secondary btn-sm" data-model-load="${escapeHtml(m.key)}">加载</button>
         <button type="button" class="text-button" data-model-details="${escapeHtml(m.key)}" aria-haspopup="dialog">详情</button>
@@ -546,20 +566,53 @@ async function handleBatchDeleteModels() {
   }
 }
 
+function modelComparisonNote(models) {
+  const varies = get => new Set(models.map(get)).size > 1;
+  const splitFields = ['mode', 'seed', 'group_decimals', 'train_groups', 'test_groups', 'overlap_groups'];
+  if (varies(m => m.dataset?.path) || varies(m => m.dataset?.name) || varies(m => m.hyperparameters?.test_size) ||
+      ['n_samples_train', 'n_samples_test'].some(field => varies(m => m.train_info?.[field])) ||
+      splitFields.some(field => varies(m => m.validation?.[field]))) {
+    return '数据来源或验证划分记录不一致，指标不宜直接比较。';
+  }
+  if (models.some(m => !m.dataset?.path || validationMethod(m.validation?.mode) === '未记录' ||
+      !Number.isFinite(m.validation.seed) || !Number.isFinite(m.validation.test_groups))) {
+    return '验证方式或数据来源记录不全，指标仅供参考。';
+  }
+  // Matching metadata is not proof of identical test samples.
+  return '';
+}
+
+function showModelComparison() {
+  const keys = [...state.modelsSelected];
+  if (keys.length < 2 || keys.length > MODEL_COMPARE_LIMIT) return toast(`请勾选 2 至 ${MODEL_COMPARE_LIMIT} 个模型进行对比`, 'error');
+  const models = keys.map(key => state.models.find(m => m.key === key));
+  if (models.some(m => !m)) return toast('所选模型已不在列表中，请重新勾选', 'error');
+
+  const rows = [
+    ['数据集', m => m.dataset?.name || '未记录'],
+    ['验证方式', m => validationMethod(m.validation?.mode)],
+    ['配方等权 MAE', m => recordedNumber(m.metrics?.group_MAE, 3, ' K')],
+    ['逐行 MAE', m => recordedNumber(m.metrics?.MAE, 3, ' K')],
+    ['RMSE', m => recordedNumber(m.metrics?.RMSE, 3, ' K')],
+    ['R²', m => recordedR2(m.metrics)],
+    ['训练配方数', m => recordedNumber(m.validation?.train_groups, 0, ' 组')],
+    ['测试配方数', m => recordedNumber(m.validation?.test_groups, 0, ' 组')],
+    ['重叠配方数', m => recordedNumber(m.validation?.overlap_groups, 0, ' 组')],
+    ['模型键', m => m.key], ['数据路径', m => m.dataset?.path || '未记录'],
+  ];
+  $('model-compare-table').innerHTML = `<thead><tr><th scope="col">模型</th>${models.map(m => `<th scope="col">${escapeHtml(m.name || m.key)}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map(([label, get]) => `<tr><th scope="row">${label}</th>${models.map(m => `<td>${escapeHtml(get(m))}</td>`).join('')}</tr>`).join('')}</tbody>`;
+  $('model-compare-note').textContent = modelComparisonNote(models);
+  $('model-compare-dialog').showModal();
+}
+
 function showModelDetails(key) {
   const m = state.models.find(x => x.key === key);
   if (!m) return toast('未找到该模型', 'error');
   const dialog = $('model-dialog');
   dialog.dataset.key = m.key;
   $('model-dialog-title').textContent = m.name || m.key;
-  const hpRows = Object.entries(m.hyperparameters || {}).map(([k, v]) => `<tr><td>${escapeHtml(k)}</td><td>${escapeHtml(v)}</td></tr>`).join('');
-  const metrics = [['验证 R²', formatMetric(m.metrics?.R2)], ['RMSE（K）', formatMetric(m.metrics?.RMSE)],
-    ['特征数', m.feature_count ?? '–'], ['文件大小', formatBytes(m.file_size)]];
-  $('model-dialog-body').innerHTML = `<div class="metric-row">${metrics.map(([k, v]) => `<div class="metric-box"><div class="label">${k}</div><div class="num">${escapeHtml(v)}</div></div>`).join('')}</div>
-    <details class="context-help"><summary>训练参数与来源</summary><p>模型键：<code>${escapeHtml(m.key)}</code><br>创建时间：${escapeHtml(m.created_at?.replace('T', ' ').slice(0, 19) || '–')}<br>数据集：${escapeHtml(m.dataset?.name || '–')} ${escapeHtml(m.dataset?.path || '')}</p>
-      <p>训练 / 测试样本：${formatMetric(m.train_info?.n_samples_train, 0)} / ${formatMetric(m.train_info?.n_samples_test, 0)} · 耗时：${formatMetric(m.train_info?.train_time, 2)} s</p>
-      ${hpRows ? `<table class="data-table"><thead><tr><th>超参数</th><th>值</th></tr></thead><tbody>${hpRows}</tbody></table>` : ''}
-    </details>`;
+  $('model-dialog-body').innerHTML = renderModelEvaluation(m) + renderTrainingRecord(m);
   dialog.showModal();
 }
 
@@ -629,7 +682,9 @@ function renderPredictionResult(res) {
     return;
   }
 
-  const r = res.reliability || {};
+  const r = res.reliability || {}, d = r.details || {};
+  // Older responses could carry a neutral/proxy percentage without any measured training distance.
+  const hasReference = Number.isFinite(d.nearest_distance_pp);
   const levelClass = reliabilityBadge(r.level);
   const score = Number.isFinite(r.score) ? Math.max(0, Math.min(100, r.score)) : null;
 
@@ -637,25 +692,29 @@ function renderPredictionResult(res) {
     <div class="result">
       <div class="result-header">
         <div>
-          <div class="result-formula" title="${escapeHtml(res.formula)}">${escapeHtml(res.formula)}</div>
-          <div style="margin-top:6px;color:var(--muted);font-size:0.85rem">模型: ${escapeHtml(res.model)}</div>
+          <div class="result-formula">${escapeHtml(res.formula)}</div>
+          <div class="prediction-model">模型：${escapeHtml(res.model)}</div>
         </div>
         <div style="text-align:right">
           <div class="result-tc" title="${escapeHtml(res.predicted_tc)} K">${formatMetric(res.predicted_tc, 2)} <span style="font-size:0.9rem;color:var(--muted)">K</span></div>
-          <span class="badge ${levelClass}" style="margin-top:6px">可靠度: ${escapeHtml(r.level || '未评估')}${score === null ? '' : ` · ${formatMetric(score, 1)}`}</span>
+          <span class="badge ${levelClass}" style="margin-top:6px">启发式可靠度：${escapeHtml(r.level || '未评估')}${score === null ? '' : ` · ${formatMetric(score, 1)}`}</span>
         </div>
       </div>
       <details class="context-help prediction-details"><summary>查看预测依据</summary>
-      <p>${escapeHtml(res.interpretation)}</p>
-      ${r.proximity_note ? `<p class="research-note">${escapeHtml(r.proximity_note)}</p>` : ''}
+      <p>${escapeHtml(res.interpretation || r.reason || '预测 Tc 是模型估计值，不能证明超导性。')}</p>
+      <p>启发式评分不是实验成功概率，树间离散范围不是经校准的置信区间。</p>
       ${score === null ? '' : `<div class="reliability-meter" role="meter" aria-label="启发式可靠度评分" aria-valuenow="${score}" aria-valuemin="0" aria-valuemax="100"><div style="width:${score}%"></div></div>`}
-      <div class="metric-row">
-        <div class="metric-box"><div class="label">树间离散范围（±1.96σ）</div><div class="num" title="${escapeHtml(r.confidence_interval || '-')}">${escapeHtml(r.confidence_interval || '-')}</div></div>
-        <div class="metric-box"><div class="label">树间标准差</div><div class="num">${formatMetric(r.details?.ensemble_std, 2)}</div></div>
-        <div class="metric-box"><div class="label">训练邻近度</div><div class="num">${r.details?.training_proximity == null ? '未计算' : `${formatMetric(r.details.training_proximity, 1)}%`}</div></div>
-        <div class="metric-box"><div class="label">模型 R²</div><div class="num" title="${formatMetric(r.details?.model_r2, 3)}">${formatMetric(r.details?.model_r2, 3)}</div></div>
-        <div class="metric-box"><div class="label">RMSE（K）</div><div class="num" title="${formatMetric(r.details?.rmse, 3)}">${formatMetric(r.details?.rmse, 3)}</div></div>
-      </div></details>
+      ${metricRow([
+        ['训练邻近度', recordedNumber(hasReference ? d.training_proximity : null, 1, '%')],
+        ['最近训练配方距离', recordedNumber(d.nearest_distance_pp, 3, ' 个百分点')],
+        ['用于比较的最近配方数', recordedNumber(d.neighbor_count, 0, ' 个')],
+      ])}
+      <p>${hasReference ? '只对照本模型实际用于训练的不同配方。各元素原子百分比的绝对差之和除以 2，即为距离（百分点）；邻近度由最近最多 5 个配方的平均距离换算。最近距离为 0 只表示归一化原子分数在 12 位小数精度下相同，不代表 Tc 相同。' : escapeHtml(r.proximity_note || '未记录可用的训练配方参照，无法计算邻近度。')}</p>
+      ${metricRow([
+        ['树间标准差', recordedNumber(d.ensemble_std, 3, ' K')],
+        ...(r.confidence_interval ? [['树间离散范围（±1.96σ）', r.confidence_interval]] : []),
+        ['模型 R²', recordedNumber(d.model_r2)], ['模型 RMSE', recordedNumber(d.rmse, 3, ' K')],
+      ])}</details>
     </div>
   `;
   container.style.display = 'block';
@@ -688,12 +747,15 @@ async function handleBatchPredict() {
 
   const btn = $('btn-batch-predict');
   setLoading(btn, true, '批量预测中');
+  $('batch-result').style.display = 'none';
   $('batch-progress').hidden = false;
   $('batch-progress-bar').value = 0;
   $('batch-progress-text').textContent = '准备预测 · 预计剩余：估算中';
   const started = performance.now();
   try {
-    const modelKey = $('batch-model')?.value || undefined;
+    const modelSelect = $('batch-model');
+    const modelKey = modelSelect.value || undefined;
+    const requestedModel = modelKey ? { model_key: modelKey, model: modelSelect.selectedOptions?.[0]?.text } : {};
     const results = [];
     for (let offset = 0; offset < formulas.length; offset += 10) {
       const batch = formulas.slice(offset, offset + 10);
@@ -701,13 +763,17 @@ async function handleBatchPredict() {
       if (modelKey) payload.model_key = modelKey;
       const data = await fetchJson(API.batchPredict, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), timeout: 300000 });
       if (data.error) throw new Error(data.error);
-      results.push(...data.results.map((result, index) => ({ formula: batch[index], ...result })));
+      if (!Array.isArray(data.results) || data.results.length !== batch.length) throw new Error('返回条数与提交的化学式数量不符，无法对应输入序号。');
+      results.push(...data.results.map((result, index) => ({
+        ...(!result?.model_key ? requestedModel : {}), ...result, formula: batch[index],
+      })));
       const elapsed = (performance.now() - started) / 1000;
       const remaining = elapsed / results.length * (formulas.length - results.length);
       $('batch-progress-bar').value = results.length / formulas.length * 100;
       $('batch-progress-text').textContent = `${results.length}/${formulas.length} · 已用 ${duration(elapsed)} · ${etaText(remaining)}`;
     }
     renderBatchResults(results);
+    $('batch-progress').hidden = true;
     refreshStatus();
   } catch (e) {
     $('batch-result').style.display = 'none';
@@ -718,36 +784,95 @@ async function handleBatchPredict() {
   }
 }
 
+function batchNumber(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value !== 'string') return null;
+  const decimal = /^[-+]?(\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?$/i.exec(value.trim());
+  if (!decimal) return null;
+  const n = Number(decimal[0]);
+  // A nonzero decimal outside the representable range isn't a measured zero.
+  return Number.isFinite(n) && (n !== 0 || !/[1-9]/.test(decimal[1])) ? n : null;
+}
+
+function indexedBatchRows(results) {
+  return results.map((result, i) => ({ result, number: i + 1, tc: result.error ? null : batchNumber(result.predicted_tc) }));
+}
+
+function compareBatchTc(a, b) {
+  if (a.tc === b.tc) return a.number - b.number;
+  if (a.tc === null) return 1;
+  if (b.tc === null) return -1;
+  return b.tc - a.tc;
+}
+
+const batchFailure = result => result.error || '未返回有效的预测 Tc';
+
+function batchTableRow({ result, number, tc }) {
+  const formula = escapeHtml(result.formula), reliability = result.reliability;
+  const cells = tc === null ? `<td colspan="3" class="batch-failure">${escapeHtml(batchFailure(result))}</td>` : `
+    <td><strong>${recordedNumber(tc, 2)}</strong> K</td>
+    <td><span class="badge ${reliabilityBadge(reliability?.level)}">${escapeHtml(reliability?.level || '-')}</span></td>
+    <td>${formatMetric(batchNumber(reliability?.score), 1)}</td>`;
+  return `<tr><td>${number}</td><td>${formula}</td>${cells}</tr>`;
+}
+
 function renderBatchResults(results) {
   state.batchResults = results;
   const container = $('batch-result');
-  const valid = results.filter(r => !r.error && Number.isFinite(Number(r.predicted_tc)));
-  const top = [...valid].sort((a, b) => b.predicted_tc - a.predicted_tc).slice(0, 10);
-  const max = Math.max(...top.map(r => Number(r.predicted_tc)), 1);
-  const chart = top.map(r => `<div class="comparison-row"><span class="comparison-name" title="${escapeHtml(r.formula)}">${escapeHtml(r.formula)}</span><div class="comparison-track"><div class="comparison-bar" style="width:${Math.max(0, Number(r.predicted_tc)) / max * 100}%"></div></div><span class="comparison-value">${formatMetric(r.predicted_tc, 2)} K</span></div>`).join('');
-  const rows = results.map((r, i) => {
-    if (r.error) {
-      return `<tr><td>${i + 1}</td><td>${escapeHtml(r.formula)}</td><td colspan="3" style="color:var(--danger)">${escapeHtml(r.error)}</td></tr>`;
-    }
-    const levelClass = reliabilityBadge(r.reliability?.level);
-    return `    <tr>
-      <td>${i + 1}</td>
-      <td title="${escapeHtml(r.formula)}">${escapeHtml(r.formula)}</td>
-      <td><strong>${formatMetric(r.predicted_tc, 2)}</strong> K</td>
-      <td><span class="badge ${levelClass}">${escapeHtml(r.reliability?.level || '-')}</span></td>
-      <td>${formatMetric(r.reliability?.score, 1)}</td>
-    </tr>`;
-  }).join('');
+  if (!results.length) { container.innerHTML = ''; container.style.display = 'none'; return; }
 
+  const rows = indexedBatchRows(results), valid = rows.filter(row => row.tc !== null);
+  const top = valid.sort(compareBatchTc).slice(0, 10);
+  const max = Math.max(top[0]?.tc ?? 0, 1);
+  const chart = top.map(({ result, number, tc }) => `<div class="comparison-row"><span class="comparison-name" data-full-name>#${number} ${escapeHtml(result.formula)}</span><div class="comparison-track"><div class="comparison-bar" style="width:${Math.max(0, tc) / max * 100}%"></div></div><span class="comparison-value">${recordedNumber(tc, 2)} K</span></div>`).join('');
   container.innerHTML = `
-    <div class="batch-toolbar"><div class="batch-summary"><strong>${valid.length}</strong> 条成功 · ${results.length - valid.length} 条失败${top.length ? ` · 最高 Tc <strong>${formatMetric(top[0].predicted_tc, 2)} K</strong>` : ''}</div><button type="button" class="btn btn-secondary btn-sm" id="btn-export-batch">导出 CSV ↓</button></div>
-    ${chart ? `<div class="chart-wrap"><div class="chart-title">预测 Tc 排名 · Top ${top.length}（K）</div>${chart}</div>` : ''}
-    <div class="table-scroll"><table class="data-table">
-      <thead><tr><th>#</th><th>化学式</th><th>Tc (K)</th><th>可靠度</th><th>评分</th></tr></thead>
-      <tbody>${rows}</tbody>
-    </table></div>
-  `;
-  $('btn-export-batch').addEventListener('click', exportBatchCsv);
+    <div class="batch-summary">本批：<strong>${valid.length}</strong> 条成功 · ${rows.length - valid.length} 条失败${top.length ? ` · 最高 Tc <strong>${recordedNumber(top[0].tc, 2)} K</strong>` : ''}</div>
+    <div class="batch-options">
+    <details id="batch-filters" class="context-help batch-filters"><summary>筛选结果</summary>
+      <div class="batch-filter-fields">
+        <div class="form-group"><label for="batch-filter-min">最低预测 Tc（K）</label><input id="batch-filter-min" type="text" inputmode="decimal" placeholder="不限" aria-describedby="batch-filter-error"></div>
+        <div class="form-group"><label for="batch-filter-status">状态</label><select id="batch-filter-status"><option value="all">全部</option><option value="success">成功</option><option value="failure">失败</option></select></div>
+        <div class="form-group"><label for="batch-filter-order">排序</label><select id="batch-filter-order"><option value="input">按输入顺序</option><option value="tc-desc">预测 Tc 降序</option></select></div>
+        <button type="button" id="btn-clear-batch-filters" class="text-button">清除筛选</button>
+      </div>
+      <p id="batch-filter-error" class="batch-failure" role="status"></p>
+    </details>
+    ${chart ? `<details class="context-help batch-ranking"><summary>本批预测 Tc 排名 · Top ${top.length}（K）</summary><div class="chart-wrap">${chart}</div></details>` : ''}
+    </div>
+    <div class="batch-toolbar"><span id="batch-view-count" role="status">当前 ${rows.length} / ${rows.length} 条</span>
+      <div class="batch-exports"><button type="button" class="btn btn-secondary btn-sm" id="btn-export-batch">导出全部 CSV</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-export-batch-view" aria-label="导出当前 CSV，按所见行与顺序" hidden>导出当前 CSV</button></div>
+    </div>
+    <div class="table-scroll"><table class="data-table" aria-label="批量预测结果">
+      <thead><tr><th>输入序号</th><th>化学式</th><th>Tc (K)</th><th>可靠度</th><th>评分</th></tr></thead>
+      <tbody id="batch-rows">${rows.map(batchTableRow).join('')}</tbody>
+    </table></div>`;
+
+  const min = $('batch-filter-min'), status = $('batch-filter-status'), order = $('batch-filter-order');
+  const exportView = $('btn-export-batch-view');
+  let visible = rows;
+  function updateView() {
+    const raw = min.value.trim(), threshold = batchNumber(raw);
+    const invalid = raw !== '' && (threshold === null || threshold < 0);
+    min.setAttribute('aria-invalid', String(invalid));
+    $('batch-filter-error').textContent = invalid ? '最低预测 Tc 请输入非负的有限数值，或留空。' : '';
+    visible = invalid ? [] : rows.filter(({ tc }) => (status.value !== 'success' || tc !== null)
+      && (status.value !== 'failure' || tc === null) && (threshold === null || (tc !== null && tc >= threshold)));
+    if (order.value === 'tc-desc') visible.sort(compareBatchTc);
+    // Replace only the table body: the disclosure, focused control and input caret stay in place.
+    $('batch-rows').innerHTML = visible.map(batchTableRow).join('') || `<tr><td colspan="5" class="empty">${invalid ? '请先更正最低预测 Tc。' : '没有符合条件的结果。'}</td></tr>`;
+    $('batch-view-count').textContent = `当前 ${visible.length} / ${rows.length} 条`;
+    exportView.hidden = !raw && status.value === 'all' && order.value === 'input';
+    exportView.disabled = !visible.length;
+  }
+  min.addEventListener('input', updateView);
+  status.addEventListener('change', updateView);
+  order.addEventListener('change', updateView);
+  $('btn-clear-batch-filters').addEventListener('click', () => {
+    min.value = ''; status.value = 'all'; order.value = 'input'; updateView();
+  });
+  $('btn-export-batch').addEventListener('click', () => exportBatchCsv(rows));
+  exportView.addEventListener('click', () => exportBatchCsv(visible, true));
   container.style.display = 'block';
 }
 
@@ -758,11 +883,17 @@ function csvCell(value) {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
-function exportBatchCsv() {
-  const rows = [['formula', 'predicted_tc_K', 'reliability_level', 'reliability_score', 'error'],
-    ...state.batchResults.map(r => [r.formula, r.predicted_tc, r.reliability?.level, r.reliability?.score, r.error])];
+function exportBatchCsv(entries = indexedBatchRows(state.batchResults), currentView = false) {
+  if (!entries.length) return;
+  const rows = [['formula', 'predicted_tc_K', 'reliability_level', 'reliability_score', 'error', 'input_index', 'model_key', 'model'],
+    ...entries.map(({ result: r, number, tc }) => {
+      const score = r.reliability?.score;
+      const prediction = tc === null ? [null, null, null, batchFailure(r)]
+        : [r.predicted_tc, r.reliability?.level, batchNumber(score) === null ? null : score, null];
+      return [r.formula, ...prediction, number, r.model_key, r.model];
+    })];
   const blob = new Blob(['\uFEFF' + rows.map(row => row.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-  downloadBlob(blob, `LMSC_predictions_${new Date().toISOString().slice(0, 10)}.csv`);
+  downloadBlob(blob, `LMSC_predictions${currentView ? '_view' : ''}_${new Date().toISOString().slice(0, 10)}.csv`);
 }
 
 function downloadBlob(blob, filename) {
@@ -782,15 +913,22 @@ function downloadBlob(blob, filename) {
 
 async function handleTrain(quick = false) {
   if ($('btn-train').disabled || $('btn-dash-train').disabled) return;
+  if (!quick) {
+    const options = $('train-tree-options');
+    const invalid = options.querySelector('input:invalid');
+    if (invalid) { options.open = true; invalid.focus(); invalid.reportValidity(); return; }
+  }
   const payload = quick ? {
     model_type: 'ET', n_estimators: 300, min_samples_split: 2, min_samples_leaf: 1,
     dataset_id: null, display_name: $('dash-train-name').value.trim(),
+    validation_mode: 'composition', auto_tune: false,
   } : {
+    validation_mode: $('train-validation-mode').value, auto_tune: $('train-auto-tune').checked,
     model_type: $('train-algo').value,
-    n_estimators: parseInt($('train-estimators').value) || 300,
-    max_depth: $('train-max-depth').value,
-    min_samples_split: parseInt($('train-min-split').value) || 2,
-    min_samples_leaf: parseInt($('train-min-leaf').value) || 1,
+    n_estimators: Number($('train-estimators').value),
+    max_depth: $('train-max-depth').value ? Number($('train-max-depth').value) : null,
+    min_samples_split: Number($('train-min-split').value || 2),
+    min_samples_leaf: Number($('train-min-leaf').value || 1),
     dataset_id: $('train-dataset').value || null,
     display_name: $('train-name').value.trim(),
   };
@@ -801,9 +939,10 @@ async function handleTrain(quick = false) {
   $('train-progress').hidden = false;
   $('dash-train-progress').hidden = false;
   $('dash-train-result').textContent = '';
-  $('train-stage').textContent = '提交训练任务';
-  $('train-percent').textContent = '0%';
-  $('train-progress-bar').value = 0;
+  $('dash-train-details').hidden = true;
+  $('dash-train-stage').textContent = $('train-stage').textContent = '提交训练任务';
+  $('dash-train-percent').textContent = $('train-percent').textContent = '0%';
+  $('dash-train-bar').value = $('train-progress-bar').value = 0;
   $('train-result').style.display = 'none';
   try {
     const data = await fetchJson(API.trainingJobs, {
@@ -829,7 +968,9 @@ async function handleTrain(quick = false) {
       state.model = { ...info, loaded: true, key: info.model_key };
       renderStatus();
       renderTrainResult(info);
-      $('dash-train-result').textContent = `${info.name} 已加载 · R² ${formatMetric(info.metrics.R2, 3)} · RMSE ${formatMetric(info.metrics.RMSE, 3)} K`;
+      $('train-progress').hidden = $('dash-train-progress').hidden = true;
+      $('dash-train-result').textContent = `${info.name} 已加载 · ${validationMethod(info.validation?.mode)} · 配方等权 MAE ${recordedNumber(info.metrics?.group_MAE, 3, ' K')}`;
+      $('dash-train-details').hidden = false;
       await Promise.all([refreshStatus(), refreshAllModelSelects(), loadModels()]);
       toast(`训练完成: ${info.name}`, 'success');
     } else {
@@ -845,24 +986,58 @@ async function handleTrain(quick = false) {
   }
 }
 
+function validationMethod(mode) {
+  return mode === 'composition' ? '按配方分组留出' : mode === 'row' ? '按行随机留出' : '未记录';
+}
+
+function renderTuning(tuning, hyperparameters) {
+  const status = tuning?.status;
+  if (!['selected', 'off', 'insufficient_groups'].includes(status)) return '<p class="research-note">自动比较树参数：未记录</p>';
+  const label = status === 'selected' ? '已选择' : status === 'off' ? '未启用' : '已跳过（训练配方少于 6 组）';
+  const maxFeatures = value => escapeHtml(value === null ? '全部特征（None）' : value ?? '未记录');
+  // JSON numbers cannot distinguish sklearn's integer 1 (one feature) from float 1.0 (all features).
+  const featureCount = n => Number.isInteger(n) && n > 0 ? `（${n} 个候选特征）` : '';
+  let comparison = '';
+  if (status === 'selected') {
+    const rows = (Array.isArray(tuning.candidates) ? tuning.candidates : []).map(c => `<tr><td>${maxFeatures(c?.max_features)}${featureCount(c?.features_per_split)}</td><td>${recordedNumber(c?.group_MAE, 3, ' K')}</td></tr>`).join('');
+    comparison = `<p>仅用训练集内的配方做 ${recordedNumber(tuning.folds, 0, ' 折')} 分组验证，每次试训 ${recordedNumber(tuning.pilot_trees, 0, ' 棵树')}。以下误差只用于选择参数，不是最终测试误差。</p>
+      ${rows ? `<table class="data-table"><thead><tr><th scope="col">候选 max_features</th><th scope="col">训练集内配方等权 MAE</th></tr></thead><tbody>${rows}</tbody></table>` : '<p>候选结果：未记录</p>'}`;
+  }
+  const used = status !== 'selected' && tuning.selected == null ? hyperparameters?.max_features : tuning.selected;
+  return `<details class="context-help"><summary>自动比较树参数：${label}</summary><p>最终模型每次分裂考虑的特征参数（max_features）：<code>${maxFeatures(used)}</code>${featureCount(tuning.features_per_split)}</p>${comparison}</details>`;
+}
+
+function renderModelEvaluation(info) {
+  const v = info.validation, m = info.metrics || {};
+  const method = validationMethod(v?.mode);
+  const hasSplit = method !== '未记录' || [v?.train_groups, v?.test_groups, v?.overlap_groups].some(Number.isFinite);
+  const split = hasSplit ? `验证方式：${method} · 训练配方：${recordedNumber(v?.train_groups, 0, ' 组')} · 测试配方：${recordedNumber(v?.test_groups, 0, ' 组')} · 重叠配方：${recordedNumber(v?.overlap_groups, 0, ' 组')}` : '验证方式：未记录';
+  return `<h4>${method === '未记录' ? '模型评估指标' : '最终留出测试集的误差'}</h4>
+    ${metricRow([
+      ['配方等权 MAE', recordedNumber(m.group_MAE, 3, ' K')], ['逐行 MAE', recordedNumber(m.MAE, 3, ' K')],
+      ['RMSE', recordedNumber(m.RMSE, 3, ' K')], ['R²', recordedR2(m)],
+    ])}
+    <p class="validation-summary">${split}</p>`;
+}
+
+function renderTrainingRecord(info) {
+  const train = info.train_info || info, v = info.validation;
+  const hpRows = Object.entries(info.hyperparameters || {}).map(([k, val]) => `<tr><td>${escapeHtml(k)}</td><td>${escapeHtml(val === null ? 'None' : val ?? '未记录')}</td></tr>`).join('');
+  return `<details class="context-help"><summary>训练参数与来源</summary>
+    <p>MAE 是预测与记录值的平均绝对误差（K）。配方等权先在配方内平均，再对不同配方平均；逐行 MAE 对每条记录平均。RMSE 是均方根误差。${v?.mode === 'row' ? '按行留出时，同一配方可同时出现在训练集和测试集。' : ''}</p>
+    ${renderTuning(info.tuning, info.hyperparameters)}
+    <p>模型键：<code>${escapeHtml(info.model_key ?? info.key)}</code><br>创建时间：${escapeHtml(String(info.created_at || '未记录').replace('T', ' ').slice(0, 19))}<br>数据集：${escapeHtml(info.dataset?.name || '未记录')} ${escapeHtml(info.dataset?.path)}</p>
+    <p>训练 / 测试行数：${recordedNumber(train.n_samples_train, 0)} / ${recordedNumber(train.n_samples_test, 0)} · 耗时：${recordedNumber(train.train_time, 2, ' s')}</p>
+    <p>配方分组精度（原子分数）：${recordedNumber(v?.group_decimals, 0, ' 位小数')} · 划分种子：${recordedNumber(v?.seed, 0)}</p>
+    ${info.file_size != null ? `<p>特征数：${recordedNumber(info.feature_count || null, 0)} · 文件大小：${escapeHtml(formatBytes(info.file_size))}</p>` : ''}
+    ${hpRows ? `<table class="data-table"><thead><tr><th>超参数</th><th>值</th></tr></thead><tbody>${hpRows}</tbody></table>` : ''}
+    </details>`;
+}
+
 function renderTrainResult(info) {
-  $('train-result').innerHTML = `
-    <div class="result">
-      <div class="result-header">
-        <div>
-          <div class="result-formula" title="${escapeHtml(info.name)}">${escapeHtml(info.name)}</div>
-          <div style="margin-top:6px;color:var(--muted);font-size:0.85rem">Key: ${info.model_key}</div>
-        </div>
-      </div>
-      <div class="metric-row">
-        <div class="metric-box"><div class="label">R²</div><div class="num" title="${formatMetric(info.metrics.R2, 3)}">${formatMetric(info.metrics.R2, 3)}</div></div>
-        <div class="metric-box"><div class="label">RMSE</div><div class="num" title="${formatMetric(info.metrics.RMSE, 3)}">${formatMetric(info.metrics.RMSE, 3)}</div></div>
-        <div class="metric-box"><div class="label">训练样本</div><div class="num" title="${info.n_samples_train}">${info.n_samples_train}</div></div>
-        <div class="metric-box"><div class="label">测试样本</div><div class="num" title="${info.n_samples_test}">${info.n_samples_test}</div></div>
-        <div class="metric-box"><div class="label">耗时</div><div class="num" title="${info.train_time}s">${info.train_time}s</div></div>
-      </div>
-    </div>
-  `;
+  $('train-result').innerHTML = `<div class="result">
+    <div class="result-header"><div class="result-formula" data-full-name>${escapeHtml(info.name)}</div></div>
+    ${renderModelEvaluation(info)}${renderTrainingRecord(info)}</div>`;
   $('train-result').style.display = 'block';
 }
 
@@ -909,7 +1084,7 @@ function renderAnalysisBars(id, rows, unit = '') {
   if (button) button.disabled = !rows.length;
   if (!rows.length) { container.textContent = '当前条件下没有数据。'; return; }
   const max = Math.max(...rows.map(row => Number(row.count)), 1);
-  container.innerHTML = rows.map(row => `<div class="comparison-row"><span class="comparison-name" title="${escapeHtml(row.label)}">${escapeHtml(row.label)}</span><div class="comparison-track"><div class="comparison-bar" style="width:${Math.max(0, Number(row.count)) / max * 100}%"></div></div><span class="comparison-value">${formatMetric(row.count, 0)}${unit}</span></div>`).join('');
+  container.innerHTML = rows.map(row => `<div class="comparison-row"><span class="comparison-name" data-full-name>${escapeHtml(row.label)}</span><div class="comparison-track"><div class="comparison-bar" style="width:${Math.max(0, Number(row.count)) / max * 100}%"></div></div><span class="comparison-value">${formatMetric(row.count, 0)}${unit}</span></div>`).join('');
 }
 
 function downloadAnalysisChart(id) {
@@ -936,7 +1111,7 @@ async function loadDatasetAnalysis() {
   const request = analysisRequest, id = $('analysis-dataset').value || 'builtin';
   const threshold = $('analysis-threshold').valueAsNumber;
   if (!Number.isFinite(threshold) || threshold < 0) return toast('请输入非负 Tc 阈值', 'error');
-  $('analysis-status').textContent = '正在分析数据集…';
+  $('analysis-status').textContent = '正在分析数据集';
   try {
     const data = await fetchJson(`/api/dataset/${encodeURIComponent(id)}/analysis?threshold=${encodeURIComponent(threshold)}`, { timeout: 120000 });
     if (request !== analysisRequest) return;
@@ -953,7 +1128,7 @@ async function loadDatasetAnalysis() {
 }
 
 function renderAnalysisBatch() {
-  const valid = state.batchResults.filter(r => !r.error && r.predicted_tc !== null && r.predicted_tc !== undefined && Number.isFinite(Number(r.predicted_tc)));
+  const valid = indexedBatchRows(state.batchResults).filter(row => row.tc !== null);
   if (!valid.length) {
     delete analysisCharts['analysis-batch'];
     const button = document.querySelector('.analysis-download[data-chart="analysis-batch"]');
@@ -961,8 +1136,7 @@ function renderAnalysisBatch() {
     $('analysis-batch').innerHTML = '暂无批量结果。<button class="text-button" type="button" data-open-tab="batch">前往批量预测 →</button>';
     return;
   }
-  const rows = [...valid].sort((a, b) => Number(b.predicted_tc) - Number(a.predicted_tc)).slice(0, 10)
-    .map(r => ({ label: r.formula, count: Number(r.predicted_tc) }));
+  const rows = valid.sort(compareBatchTc).slice(0, 10).map(({ result, tc }) => ({ label: result.formula, count: tc }));
   renderAnalysisBars('analysis-batch', rows, ' K');
 }
 
@@ -974,7 +1148,7 @@ function renderDatasets() {
   }
   tbody.innerHTML = state.datasets.map(ds => `
     <tr>
-      <td title="${escapeHtml(ds.name)}">${escapeHtml(ds.name)} ${ds.builtin ? '<span class="badge badge-success">基础数据</span>' : ''}${ds.available === false ? ' <span class="badge badge-danger">文件缺失</span>' : ''}</td>
+      <td><span class="list-name" data-full-name>${escapeHtml(ds.name)}</span> ${ds.builtin ? '<span class="badge badge-success">基础数据</span>' : ''}${ds.available === false ? ' <span class="badge badge-danger">文件缺失</span>' : ''}</td>
       <td>${ds.rows ?? '-'}</td>
       <td>${ds.valid_rows ?? '-'}</td>
       <td>${ds.created_at?.slice(0, 10) || '-'}</td>
@@ -1043,7 +1217,7 @@ async function handleUpload() {
 
   const btn = $('btn-upload');
   setLoading(btn, true, '校验中');
-  $('upload-status').textContent = '正在读取并逐行校验…';
+  $('upload-status').textContent = '正在读取并逐行校验';
   try {
     const data = await fetchJson(API.uploadDataset, {
       method: 'POST',
@@ -1164,7 +1338,7 @@ async function handleRunTask(taskName) {
 
   const btn = $(`btn-${taskName}`);
   setLoading(btn, true, '启动中');
-  $('workflow-log').textContent = '等待启动...\n';
+  $('workflow-log').textContent = '等待启动\n';
   $('workflow-progress').textContent = '正在启动 · 预计剩余：估算中';
   $('workflow-result').style.display = 'none';
 
@@ -1177,7 +1351,7 @@ async function handleRunTask(taskName) {
     state.task.id = data.task_id;
     state.task.name = taskName;
     state.task.started = performance.now();
-    toast(`任务已启动: ${data.task_id.slice(0, 8)}`, 'success');
+    toast(`任务已启动：${data.task_id}`, 'success');
     startPolling();
   } catch (e) {
     toast(e.message, 'error');
@@ -1188,7 +1362,7 @@ async function handleRunTask(taskName) {
 
 function startPolling() {
   const log = $('workflow-log');
-  log.textContent = '运行中，请稍候...\n';
+  log.textContent = '正在筛选\n';
   state.task.timer = setInterval(async () => {
     try {
       const data = await fetchJson(API.taskStatus(state.task.id));
@@ -1199,7 +1373,7 @@ function startPolling() {
       if (rawStatus.startsWith('completed')) log.textContent = '筛选完成';
       else if (rawStatus.startsWith('failed') || rawStatus.startsWith('timeout')) log.textContent = rawStatus;
       else if (rawStatus.startsWith('stopped')) log.textContent = '任务已停止';
-      else log.textContent = '筛选进行中…';
+      else log.textContent = '正在筛选';
       log.scrollTop = log.scrollHeight;
 
       if (data.status && (data.status.startsWith('completed') || data.status.startsWith('failed') || data.status.startsWith('timeout'))) {
@@ -1229,7 +1403,7 @@ async function loadTaskResult(taskName) {
     }
     const rows = (data.top10 || []).map((r, i) => `<tr>
       <td>${i + 1}</td>
-      <td title="${escapeHtml(r.Elements || r.elements || r.formula || '-')}">${escapeHtml(r.Elements || r.elements || r.formula || '-')}</td>
+      <td>${escapeHtml(r.Elements || r.elements || r.formula || '-')}</td>
       <td><strong>${r.Predicted_Tc?.toFixed?.(2) ?? r.Predicted_Tc}</strong></td>
       <td>${r.stability_variance?.toFixed?.(2) ?? '-'}</td>
     </tr>`).join('');
@@ -1262,32 +1436,37 @@ function stopTask() {
 let phaseResult = null;
 function updatePhaseEstimate() {
   const elements = $('phase-elements').value.split(/[,，\s]+/).filter(Boolean);
+  const validElements = elements.length >= 2 && elements.length <= 10 && new Set(elements).size === elements.length && elements.every(e => /^[A-Z][a-z]?$/.test(e));
+  const fixed = validElements ? elements.slice(3) : [];
+  $('phase-fixed-field').hidden = $('phase-fixed').disabled = !fixed.length;
+  $('phase-fixed-label').textContent = fixed.length ? `固定 ${fixed.join('、')}（at.%）` : '固定组分（at.%）';
   const steps = Number($('phase-steps').value);
-  if (!Number.isInteger(steps) || steps < 4 || elements.length < 2 || elements.length > 10 || steps > (elements.length === 2 ? 1000 : 10000)) { $('phase-estimate').textContent = '请输入有效元素和等分数。'; return; }
+  if (!validElements || !Number.isInteger(steps) || steps < 4 || steps > (elements.length === 2 ? 1000 : 10000)) { $('phase-estimate').textContent = '请检查元素和网格等分数。'; return; }
   const points = elements.length === 2 ? steps + 1 : (steps + 1) * (steps + 2) / 2;
-  const rough = points * (elements.length + 1) * 20 / 1073741824;
-  $('phase-estimate').textContent = `${points.toLocaleString()} 个点 · CSV 大约 ${rough >= 1 ? `${rough.toFixed(1)} GB` : `${(rough * 1024).toFixed(1)} MB`}（粗估）${points > 100000 ? ' · 耗时可能很长' : ''}`;
+  const bytes = points * (elements.length + 1) * 20;
+  const size = bytes < 1024 ? `${bytes} B` : bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(1)} GB` : formatBytes(bytes);
+  $('phase-estimate').textContent = `${points.toLocaleString()} 点 · CSV 约 ${size}${points > 100000 ? ' · 耗时可能很长' : ''}`;
 }
 async function generatePhase() {
   const elements = $('phase-elements').value.split(/[,，\s]+/).filter(Boolean);
   const steps = Number($('phase-steps').value), dpi = Number($('phase-dpi').value);
-  const fixed = $('phase-fixed').value.trim() ? $('phase-fixed').value.split(/[,，\s]+/).filter(Boolean).map(Number) : [];
+  const fixed = elements.length > 3 ? $('phase-fixed').value.split(/[,，\s]+/).filter(Boolean).map(Number) : [];
   const key = $('phase-model').value;
   if (!key) return toast('请先训练或加载模型', 'error');
   if (elements.length < 2 || elements.length > 10 || new Set(elements).size !== elements.length || elements.some(e => !/^[A-Z][a-z]?$/.test(e))) return toast('请输入 2–10 个不同的元素符号', 'error');
   if (!Number.isInteger(steps) || steps < 4 || steps > (elements.length === 2 ? 1000 : 10000) || !Number.isInteger(dpi) || dpi < 72 || dpi > 600 || fixed.length !== Math.max(0, elements.length - 3) || fixed.some(x => !Number.isFinite(x) || x < 0) || fixed.reduce((a,b) => a+b, 0) >= 100) return toast('请检查网格、DPI 和固定组分', 'error');
+  const count = elements.length === 2 ? steps + 1 : (steps + 1) * (steps + 2) / 2;
+  if (count > 100000 && !confirm(`将计算 ${count.toLocaleString()} 个点并保存完整 CSV，可能耗时很长且占用大量磁盘。继续？`)) return;
   const btn = $('btn-phase');
   setLoading(btn, true, '计算中');
   $('btn-phase-png').disabled = true;
   $('btn-phase-csv').disabled = true;
   $('phase-image-wrap').hidden = true;
   phaseResult = null;
-  const count = elements.length === 2 ? steps + 1 : (steps + 1) * (steps + 2) / 2;
-  if (count > 100000 && !confirm(`将计算 ${count.toLocaleString()} 个点并保存完整 CSV，可能耗时很长且占用大量磁盘。继续？`)) { setLoading(btn, false); return; }
   ['phase-elements', 'phase-model', 'phase-steps', 'phase-fixed', 'phase-dpi'].forEach(id => { $(id).disabled = true; });
   $('phase-progress').hidden = false;
   $('phase-progress').value = 0;
-  $('phase-status').textContent = `正在预测 ${count} 个成分点…`;
+  $('phase-status').textContent = `正在预测 ${count} 个成分点`;
   try {
     const started = await fetchJson('/api/visualize/phase/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ elements, model_key: key, steps, fixed_percentages: fixed, dpi }) });
     let data;
@@ -1306,7 +1485,11 @@ async function generatePhase() {
     $('btn-phase-csv').disabled = false;
     $('phase-status').textContent = `${data.model} · ${data.total.toLocaleString()} 点 · Tc ${formatMetric(data.min_tc, 2)}–${formatMetric(data.max_tc, 2)} K · 图片显示 ${Math.min(steps, 1000)} 等分`;
   } catch (e) { $('phase-status').textContent = e.message; toast(e.message, 'error'); }
-  finally { setLoading(btn, false); ['phase-elements', 'phase-model', 'phase-steps', 'phase-fixed', 'phase-dpi'].forEach(id => { $(id).disabled = false; }); }
+  finally {
+    setLoading(btn, false);
+    ['phase-elements', 'phase-model', 'phase-steps', 'phase-dpi'].forEach(id => { $(id).disabled = false; });
+    updatePhaseEstimate(); // Restore only the component controls used by this slice.
+  }
 }
 
 function downloadPhase(type) {
@@ -1399,7 +1582,7 @@ function displayVizImage(plotId, base64, info = '') {
   const placeholder = card.querySelector('.plot-placeholder');
   placeholder.style.display = 'none';
   placeholder.className = 'plot-placeholder';
-  placeholder.textContent = '点击“生成所有图表”渲染';
+  placeholder.textContent = '未生成';
   vizCache[plotId] = base64;
   card.querySelector('.btn-viz-download').disabled = false;
 }
@@ -1461,7 +1644,7 @@ async function handleGenerateAllViz(btn) {
   syncVizButtons();
   const status = $('viz-status');
   status.style.color = '';
-  status.textContent = '正在生成图表，请稍候...';
+  status.textContent = '正在生成图表';
   const started = performance.now();
   setLoading(btn, true, '生成中');
   try {
@@ -1511,7 +1694,7 @@ function handleResetViz() {
     delete vizCache[plotId];
     card.querySelector('.plot-image').style.display = 'none';
     const placeholder = card.querySelector('.plot-placeholder');
-    placeholder.textContent = '点击“生成所有图表”渲染';
+    placeholder.textContent = '未生成';
     placeholder.className = 'plot-placeholder';
     placeholder.style.display = 'block';
     card.querySelector('.btn-viz-download').disabled = true;
@@ -1527,7 +1710,7 @@ async function checkVisualizationAvailable() {
     if (vizGeneratingAll || vizInFlight.size) return;
     if (Object.keys(vizCache).length) return;
     status.style.color = '';
-    status.textContent = '可视化模块已就绪，点击“生成所有图表”开始渲染。';
+    status.textContent = '';
     allBtn.disabled = false;
     singleBtns.forEach(b => b.disabled = false);
   } catch (e) {
@@ -1561,7 +1744,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (label && control?.id) label.htmlFor = control.id;
   });
   $('predict-result').setAttribute('aria-live', 'polite');
-  $('batch-result').setAttribute('aria-live', 'polite');
   SampleAtlas.init();
   if (typeof RecipeReference !== 'undefined') RecipeReference.init();
   if (typeof RecipePlanner !== 'undefined') RecipePlanner.init();
@@ -1601,7 +1783,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   const quickPredict = () => {
     const formula = $('dash-formula').value.trim();
-    if (!formula) { $('dash-formula').focus(); return toast('请输入化学式，或选择下方示例。'); }
+    if (!formula) { $('dash-formula').focus(); return toast('请输入或选择化学式。'); }
     $('predict-input').value = formula;
     switchTab('predict');
     $('predict-input').focus();
@@ -1629,8 +1811,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('batch-input').addEventListener('input', updateBatchCount);
   $('btn-clear-batch').addEventListener('click', () => {
     $('batch-input').value = '';
-    $('batch-result').style.display = 'none';
-    state.batchResults = [];
+    renderBatchResults([]);
     updateBatchCount();
     $('batch-input').focus();
   });
@@ -1642,6 +1823,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('btn-batch-predict')?.addEventListener('click', handleBatchPredict);
   $('btn-train')?.addEventListener('click', () => handleTrain(false));
   $('btn-dash-train')?.addEventListener('click', () => handleTrain(true));
+  $('dash-train-details').addEventListener('click', () => { switchTab('train'); $('train-result').focus(); });
   $('btn-upload')?.addEventListener('click', handleUpload);
   $('datasets-body').addEventListener('click', e => {
     const detail = e.target.closest('.dataset-detail-button');
@@ -1706,6 +1888,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     $(id).addEventListener('click', () => { modelDialog.close(); action(modelDialog.dataset.key); });
   }
   $('models-select-all')?.addEventListener('change', e => handleSelectAllModels(e.target.checked));
+  const compareButton = $('btn-models-compare');
+  compareButton?.addEventListener('click', showModelComparison);
+  $('model-compare-dialog')?.addEventListener('close', () => {
+    (compareButton.disabled ? $('models-select-all') : compareButton).focus();
+  });
   $('btn-models-clear-selection')?.addEventListener('click', clearModelSelection);
   $('btn-models-batch-delete')?.addEventListener('click', handleBatchDeleteModels);
 
