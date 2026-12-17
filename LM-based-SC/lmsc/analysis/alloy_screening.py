@@ -43,13 +43,12 @@ def parse_formula(formula):
     return {k: v / total for k, v in ratios.items()}
 
 
-def load_data(csv_path):
+def load_data(csv_path, n_components):
     df = pd.read_csv(csv_path)
     df = df[df['calculated'] == 'yes'].copy()
     df['Predicted_Tc'] = pd.to_numeric(df['Predicted_Tc'], errors='coerce')
     df = df.dropna(subset=['Predicted_Tc'])
-    prefix = re.match(r"(\d+)", os.path.basename(csv_path)).group(1)
-    df['Type'] = f'{prefix}-Alloy'
+    df['Type'] = f'{n_components}-Alloy'
     return df
 
 
@@ -70,7 +69,11 @@ def prepare_compositions(df2, df3):
 
 
 def plot_kde(ax, data, color, label):
-    if len(data) < 2:
+    if not len(data):
+        return
+    if data.min() == data.max():
+        # No density can be estimated for a single distinct temperature.
+        ax.axvline(data[0], color=color, label=label)
         return
     kde = gaussian_kde(data)
     x = np.linspace(data.min(), data.max(), 500)
@@ -186,14 +189,20 @@ def plot_pair_heatmap(ax, mat, elems, title, norm, show_labels=True, fontsize=8,
 def plot_binary_vs_ternary_pairs(ax, df_binary, df_ternary):
     """
     (d) Macro comparison: binary pair max Tc vs ternary pair max Tc.
-    Each point is an element pair present in both sets. Color encodes the
+    Each point is a shared element pair with positive binary Tc. Color encodes the
     relative gain (%) on a signed-log scale; dotted reference lines mark
     +5/10/20/50/100% improvement levels.
     """
     bin_max, _, _ = compute_pair_stats(df_binary)
     ter_max, _, _ = compute_pair_stats(df_ternary)
 
-    common = set(bin_max) & set(ter_max)
+    # A relative gain is undefined for a zero binary baseline.
+    common = sorted(k for k in bin_max.keys() & ter_max.keys() if bin_max[k] > 0)
+    if not common:
+        ax.set_title('(d) Third-element Tc gain: ternary vs binary pairs')
+        ax.text(0.5, 0.5, 'No shared pair with a positive binary baseline',
+                ha='center', va='center', transform=ax.transAxes)
+        return
     x = np.array([bin_max[k] for k in common])
     y = np.array([ter_max[k] for k in common])
     pct = (y - x) / x * 100.0
@@ -245,8 +254,8 @@ def main():
 
     os.makedirs(args.outdir, exist_ok=True)
 
-    df2 = load_data(args.csv2)
-    df3 = load_data(args.csv3)
+    df2 = load_data(args.csv2, 2)
+    df3 = load_data(args.csv3, 3)
     df_all = prepare_compositions(df2, df3)
 
     df_binary = df_all[df_all['type'] == '2-Alloy']

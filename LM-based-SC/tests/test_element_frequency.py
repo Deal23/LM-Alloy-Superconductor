@@ -1,4 +1,6 @@
 
+import sys
+
 import pandas as pd
 
 from lmsc.analysis import element_frequency
@@ -42,3 +44,12 @@ def test_frequency_table_has_counts_fractions_and_atomic_number():
     assert table.loc["Nb", "atomic_number"] == 41
     assert len(table) == 118
     assert table.loc["H", "count"] == 0
+
+
+def test_custom_table_and_figure_paths(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    figure = tmp_path / "figures" / "frequency.png"
+    monkeypatch.setattr(sys, "argv", ["elements", "--table", "tables/counts.csv", "--figure", str(figure)])
+    element_frequency.main()
+    assert len(pd.read_csv(tmp_path / "tables" / "counts.csv")) == 118
+    assert figure.is_file()

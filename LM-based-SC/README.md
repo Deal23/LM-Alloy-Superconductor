@@ -15,7 +15,7 @@
 
 ## 快速开始
 
-在本项目目录运行。以下环境激活命令适用于 macOS/Linux；Windows 使用 `.venv\Scripts\activate`。
+在 `LM-based-SC/` 目录运行，推荐 Python 3.11。以下环境激活命令适用于 macOS/Linux；Windows 使用 `.venv\Scripts\activate`。
 
 ```bash
 python -m venv .venv
@@ -28,7 +28,7 @@ python -m lmsc test -q
 python -m lmsc build --output artifacts/superconductors.csv --audit artifacts/cleaning_audit.csv
 ```
 
-完整模型比较、调参及已有模型的兼容环境：
+完整模型比较、调参使用下列环境。环境文件不是版本锁；加载已有模型时需另行核对训练时的依赖版本。
 
 ```bash
 mamba env create -f config/environment.yml
@@ -46,8 +46,8 @@ python -m lmsc predict --phase-diagram --elements Ga In Ag
 ## 数据与预测
 
 - 直接使用已清洗源表中的组成，不重复转换质量百分比；详见[数据说明](data/README.md)。
-- 成分模型以化学组成为输入；压力、物态和制备条件可能影响 Tc。
-- 树间标准差描述模型间离散程度；Tc–组成图展示预测值，区别于热力学相图。
+- 预测和搜索会接受特征列表内的元素，不自动排除纯非金属组合；此类配方不在训练数据范围内。压力、物态和制备条件也可能影响 Tc。
+- 树间标准差描述集成树之间的离散程度；Tc–组成图不是热力学相图。图中实测点取自整个建模表（含留出集），不表示该点参与过拟合。
 - 模型文件保存在本地。
 
 更多：[开发与命令](docs/development.md) · [模型](models/README.md) · [结果说明](results/README.md)

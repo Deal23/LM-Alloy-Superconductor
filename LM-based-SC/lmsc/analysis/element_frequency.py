@@ -18,7 +18,7 @@ from matplotlib.colors import Normalize, to_rgba
 from matplotlib.patches import Rectangle
 
 from ..composition import ELEMENTS
-from ..paths import ROOT, DATASET, DATA_RESULTS
+from ..paths import DATASET, DATA_RESULTS
 
 DATA_PATH = DATASET
 TABLE_PATH = DATA_RESULTS / "element_frequency.csv"
@@ -177,8 +177,8 @@ def main():
     )
     print(f"rows={len(frame):,}; unique formulas={frame['formula'].nunique():,}")
     print(f"elements present={(table['count'] > 0).sum()}/118; top: {top}")
-    print(f"saved -> {table_path.relative_to(ROOT)}")
-    print(f"saved -> {figure_path.relative_to(ROOT)}")
+    print(f"saved -> {table_path}")
+    print(f"saved -> {figure_path}")
 
 
 if __name__ == "__main__":

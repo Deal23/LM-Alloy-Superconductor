@@ -1,15 +1,19 @@
 """Regenerate all training-result figures from saved tables and the current model."""
+import argparse
 import json
 
 import joblib
 import pandas as pd
 from sklearn.model_selection import GroupShuffleSplit
 
-from .. import train
-
 
 def main():
+    argparse.ArgumentParser(description=__doc__).parse_args()
+    from .. import train
+
     metrics = json.loads((train.TABLE_DIR / "metrics.json").read_text(encoding="utf-8"))
+    if train.sha256(train.DATA) != metrics.get("data_sha256"):
+        raise SystemExit("dataset SHA256 does not match metrics.json; cannot reconstruct the saved holdout")
     comparison = pd.read_csv(train.TABLE_DIR / "model_comparison.csv")
     fold_table = pd.read_csv(train.TABLE_DIR / "model_comparison_folds.csv")
     tuning_results = pd.read_csv(train.TABLE_DIR / "tuning_results.csv")

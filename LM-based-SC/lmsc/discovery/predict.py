@@ -149,10 +149,7 @@ def run_prediction(formulas):
 
 
 def run_search(args):
-    if not MODEL_PATH.exists():
-        raise SystemExit("model not found; run python -m lmsc train first")
-    model = joblib.load(MODEL_PATH)
-    columns = json.loads(COLS_PATH.read_text(encoding="utf-8"))
+    model, columns = load_artifacts()
     data = pd.read_csv(DATA_PATH)
     support = (data[columns] > 0).sum()
     elements = args.elements or [column for column in columns if support[column] >= args.min_support]
@@ -172,6 +169,7 @@ def run_search(args):
         print(f"D={denominator}: candidates={candidate_count}; best={report.iloc[0]['formula']} "
               f"({report.iloc[0]['tc_mean_K']:.3f} K)")
     output = pd.concat(reports, ignore_index=True)
+    SEARCH_OUT.parent.mkdir(parents=True, exist_ok=True)
     output.to_csv(SEARCH_OUT, index=False)
     print(f"saved -> {SEARCH_OUT.relative_to(ROOT)}")
 
@@ -264,7 +262,7 @@ def plot_binary_phase(frame, elements, observed, output, tag):
     if len(observed):
         ax.scatter(observed[b], observed[TARGET], s=26, facecolors="none",
                    edgecolors="#d73027", linewidths=0.9, zorder=4,
-                   label=f"training data (n={len(observed)})")
+                   label=f"observed data (n={len(observed)})")
     best = frame.loc[frame["tc_mean_K"].idxmax()]
     best_x = float(best[f"fraction_{b}"])
     best_y = float(best["tc_mean_K"])
@@ -321,7 +319,7 @@ def plot_ternary_phase(frame, elements, observed, output, tag):
         xo, yo = barycentric_xy(observed[a], observed[b], observed[c])
         ax.scatter(xo, yo, s=22, facecolors="white", edgecolors="black",
                    linewidths=0.55, alpha=0.9, zorder=5,
-                   label=f"training data (n={len(observed)})")
+                   label=f"observed data (n={len(observed)})")
         ax.legend(frameon=False, fontsize=7, loc="upper left",
                   bbox_to_anchor=(-0.01, 1.0))
 
@@ -388,7 +386,7 @@ def run_phase_diagram(args):
         "elements": list(elements),
         "grid_denominator": grid,
         "n_grid_points": int(len(frame)),
-        "n_observed_training_rows": int(len(observed)),
+        "n_observed_rows": int(len(observed)),
         "max_tc_K": round(float(best["tc_mean_K"]), 5),
         "max_formula": best["formula"],
         "mean_tc_K": round(float(frame["tc_mean_K"].mean()), 5),
@@ -396,7 +394,7 @@ def run_phase_diagram(args):
     }
     summary_path = PHASE_RESULT_DIR / f"{tag}_phase_summary.json"
     summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"{tag}: {len(frame)} grid points, {len(observed)} training rows")
+    print(f"{tag}: {len(frame)} grid points, {len(observed)} observed rows")
     print(f"max predicted Tc: {best['formula']} = {float(best['tc_mean_K']):.3f} K")
     print(f"saved -> {png_path.relative_to(ROOT)}, {csv_path.relative_to(ROOT)}, {summary_path.relative_to(ROOT)}")
 
@@ -443,11 +441,12 @@ def run_analysis():
         "n_above_5K": int((df["tc_predicted_K"] > 5).sum()),
         "top10": df.head(10).to_dict("records"),
     }
-    with open(METRICS_PATH, encoding="utf-8") as f:
-        train_metrics = json.load(f)
-    print("--- training metrics ---")
-    for k in ("rmse", "r2", "accuracy_pct", "mare", "smape_pct"):
-        print(f"{k}: {train_metrics.get(k)}")
+    if METRICS_PATH.is_file():
+        with open(METRICS_PATH, encoding="utf-8") as f:
+            train_metrics = json.load(f)
+        print("--- training metrics ---")
+        for k in ("rmse", "r2", "accuracy_pct", "mare", "smape_pct"):
+            print(f"{k}: {train_metrics.get(k)}")
     print("--- prediction analysis ---")
     print(json.dumps(summary, indent=2))
     print(f"saved -> {FIG_DIR.relative_to(ROOT)}/*.png")
@@ -464,8 +463,8 @@ def build_parser():
     p.add_argument("--components", default="2,3", help="search: 2, 3, or 2,3")
     p.add_argument("--denominator", type=int, default=20, help="search: integer denominator")
     p.add_argument("--denominators", help="search: comma-separated denominators")
-    p.add_argument("--elements", nargs="*", help="search/phase: elements, e.g. Nb Ga or Ga In Ag")
-    p.add_argument("--min-support", type=int, default=0, help="search: min training rows per element")
+    p.add_argument("--elements", nargs="+", help="search/phase: elements, e.g. Nb Ga or Ga In Ag")
+    p.add_argument("--min-support", type=int, default=0, help="search: min dataset rows per element")
     p.add_argument("--top-k", type=int, default=50, help="search: number of candidates to keep")
     p.add_argument("--chunk-size", type=int, default=100_000, help="search: batch size")
     p.add_argument("--phase-grid", type=int, default=0,

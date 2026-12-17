@@ -1,6 +1,7 @@
 *.csv text eol=lf
 # Frozen source bytes are part of the research provenance (includes CRLF).
 data/source.csv -text whitespace=cr-at-eol
+models/feature_columns.json text eol=lf
 *.txt text eol=lf
 *.py text eol=lf
 *.md text eol=lf

@@ -1,4 +1,4 @@
-"""Step 2: compare tree models, tune the best one, and save the final model.
+"""Step 2: compare tree models, tune weighted ExtraTrees, and save the selected ExtraTrees model.
 
 Improvements over the original fixed-grid workflow:
   * cost-sensitive ExtraTrees: sample weights = (1 + Tc) to align training with
@@ -19,6 +19,7 @@ import hashlib
 import json
 import time
 from datetime import datetime
+from importlib.util import find_spec
 
 import joblib
 import matplotlib
@@ -26,12 +27,11 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-import optuna
 import pandas as pd
 from sklearn.metrics import mean_absolute_error, r2_score
 from sklearn.model_selection import GroupKFold, GroupShuffleSplit
 
-from .estimators import DEFAULT_PARAMS, build_model
+from .estimators import AVAILABLE_MODELS, DEFAULT_PARAMS, build_model
 from .paths import ROOT, DATASET, MODELS, TRAINING
 
 DATA = DATASET
@@ -178,6 +178,8 @@ def compare_models(X, y, groups, n_splits):
 
 
 def tune_extra_trees(X, y, groups, n_trials, n_splits, timeout=None, seed=SEED):
+    import optuna
+
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     splits = grouped_splits(X, y, groups, n_splits)
 
@@ -267,6 +269,14 @@ def effective_params(params):
     return merged
 
 
+def fit_best_trial(study, X, y):
+    # The best Optuna trial may be the default, which is deduplicated in finalists.
+    params = dict(study.best_params)
+    alpha = params.pop("weight_alpha")
+    power = params.pop("weight_power")
+    return fit_candidate(WEIGHTED, params, alpha, power, X, y)
+
+
 def candidate_key(params, alpha, power):
     payload = {
         "params": effective_params(params),
@@ -319,7 +329,7 @@ def save_plots(comparison, fold_table, tuning_results, repeated_summary,
 
     fig, ax = plt.subplots(figsize=(9, max(3.5, 0.45 * len(view))))
     ax.barh(view["model"], view["rmse_mean"], xerr=view["rmse_std"], color="#3a7ca5", alpha=0.85)
-    ax.set_xlabel("Grouped 5-fold CV RMSE (K)")
+    ax.set_xlabel(f"Grouped {fold_table['fold'].nunique()}-fold CV RMSE (K)")
     ax.set_title("Tree-model comparison (mean ± std)")
     fig.tight_layout()
     fig.savefig(FIG_DIR / "model_compare_rmse.png", dpi=200)
@@ -427,6 +437,11 @@ def main():
     parser.add_argument("--compare-only", action="store_true", help="only run model comparison")
     parser.add_argument("--seed", type=int, default=SEED)
     args = parser.parse_args()
+    missing = [name for name, _, _ in CANDIDATES if name != WEIGHTED and name not in AVAILABLE_MODELS]
+    if not args.compare_only and find_spec("optuna") is None:
+        missing.append("Optuna")
+    if missing:
+        parser.error(f"missing {', '.join(missing)}; use the full config/environment.yml environment")
     TABLE_DIR.mkdir(parents=True, exist_ok=True)
     FIG_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -491,11 +506,7 @@ def main():
 
     baseline = fit_candidate("ExtraTrees", None, 0.0, 1.0, X_tr, y_tr)
     baseline_holdout = evaluate(y_te, baseline.predict(X_te))
-    tuned_payload = finalists[2] if len(finalists) > 2 else weighted_default
-    tuned = fit_candidate(
-        WEIGHTED, tuned_payload["params"], tuned_payload["weight_alpha"],
-        tuned_payload["weight_power"], X_tr, y_tr,
-    )
+    tuned = fit_best_trial(study, X_tr, y_tr)
     tuned_holdout = evaluate(y_te, tuned.predict(X_te))
     selected_model = fit_candidate(
         WEIGHTED, selected["params"], selected["weight_alpha"],
@@ -515,7 +526,7 @@ def main():
     TABLE_DIR.mkdir(parents=True, exist_ok=True)
     model_path = MODEL_DIR / "model.joblib"
     joblib.dump(selected_model, model_path, compress=3)
-    with open(MODEL_DIR / "feature_columns.json", "w", encoding="utf-8") as f:
+    with open(MODEL_DIR / "feature_columns.json", "w", encoding="utf-8", newline="\n") as f:
         json.dump(features, f, ensure_ascii=False, indent=2)
 
     record = {

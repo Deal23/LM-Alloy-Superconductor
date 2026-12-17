@@ -18,6 +18,6 @@
 | 排除已核实高压、存疑组成及超导归属 | −5 |
 | 最终 | 12,290 |
 
-建模表包含 `formula`、81 个元素原子分数和目标 `Tc_K`；金属定义见 `lmsc/composition.py`。源表中的质量百分比转换及历史人工清洗说明见 `JMaterSci_2025_60/docs/provenance/data.md`。
+建模表包含 `formula`、81 个元素原子分数和目标 `Tc_K`；其中 `Tc` 是锝的原子分数，不是温度。金属定义见 [`lmsc/composition.py`](../lmsc/composition.py)；源表的质量百分比假设及历史人工清洗限制见[数据溯源](../../JMaterSci_2025_60/docs/provenance/data.md)。
 
 `assets.json` 记录数据和特征列表的校验信息；运行 `python -m lmsc verify` 校验资产。可用 `python -m lmsc build --output artifacts/superconductors.csv --audit artifacts/cleaning_audit.csv` 生成独立结果和逐行筛选记录。

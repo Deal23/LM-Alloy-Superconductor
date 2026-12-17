@@ -5,15 +5,13 @@ columns, evaluate Tc on a coarse ternary grid, rank by the maximum predicted Tc
 inside a genuine-ternary region (all three fractions >= --min-fraction), then
 redraw the top-N systems on a fine grid with mean/std/lower-confidence columns.
 
-Ranking anywhere on the triangle is useless here: ExtraTrees is piecewise constant,
-so the peak always sits on a binary edge with the base element diluted to ~4%, and
-all four base elements return the same Fe-Se / Fe-Yb / B-Mg partners. The
---min-fraction constraint forces the base element to be a real constituent.
+Unconstrained maxima can lie on binary edges. The --min-fraction constraint
+keeps all three elements present in the region used for ranking.
 
 Usage:
     python -m lmsc scan
     python -m lmsc scan --bases Ga Bi --top 5
-    python -m lmsc scan --min-fraction 0.33
+    python -m lmsc scan --min-fraction 0.33 --screen-grid 51 --final-grid 51
 
 Outputs (separate from the existing phase_diagrams files):
     results/predictions/phase_diagrams/base_scan/<B>/phase_<B>-<X>-<Y>_diagram.png
@@ -22,33 +20,21 @@ Outputs (separate from the existing phase_diagrams files):
 """
 import argparse
 import itertools
-import json
 import warnings
 
-import joblib
 import numpy as np
 import pandas as pd
 
-from ..composition import TARGET
-from .predict import barycentric_xy, model_predictions, select_subsystem
-from ..paths import ROOT, DATASET, MODELS, PREDICTIONS
+from .predict import barycentric_xy, load_artifacts, model_predictions, select_subsystem
+from ..paths import ROOT, DATASET, PREDICTIONS
 
+# Reference values only: model errors must be computed for the current run.
 CALIBRATION = [
-    ("Nb3Sn", 18.0, "well anchored"),
-    ("V3Ga", 16.5, "well anchored"),
-    ("Nb3Ga", 20.3, "slightly under"),
-    ("Nb3Al", 19.0, "well anchored"),
-    ("Nb3Ge", 23.0, "under-predicted"),
-    ("MgB2", 39.0, "well anchored"),
-    ("BiIn2", 5.6, "well anchored"),
-    ("BiIn", 4.0, "over-predicted"),
-    ("PbIn", 6.6, "well anchored"),
-    ("FeSe", 8.0, "artifact: bulk 8 K, dataset has 60-80 K layer/high-pressure rows"),
-    ("YbFe2", 0.0, "artifact: not superconducting, model returns 20+ K"),
+    ("Nb3Sn", 18.0), ("V3Ga", 16.5), ("Nb3Ga", 20.3), ("Nb3Al", 19.0),
+    ("Nb3Ge", 23.0), ("MgB2", 39.0), ("BiIn2", 5.6), ("BiIn", 4.0),
+    ("PbIn", 6.6), ("FeSe", 8.0), ("YbFe2", 0.0),
 ]
 
-MODEL_PATH = MODELS / "model.joblib"
-COLS_PATH = MODELS / "feature_columns.json"
 DATA_PATH = DATASET
 
 FIG_DIR = PREDICTIONS / "phase_diagrams" / "base_scan"
@@ -61,7 +47,7 @@ def write_calibration(model, columns, path):
     rows = []
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        for formula, literature, verdict in CALIBRATION:
+        for formula, literature in CALIBRATION:
             fractions = parse_formula(formula, allowed=columns)
             X = pd.DataFrame([{c: fractions.get(c, 0.0) for c in columns}], columns=columns)
             predicted = float(model.predict(X)[0])
@@ -70,7 +56,6 @@ def write_calibration(model, columns, path):
                 "literature_Tc_K": literature,
                 "predicted_Tc_K": round(predicted, 3),
                 "error_K": round(predicted - literature, 3),
-                "verdict": verdict,
             })
     frame = pd.DataFrame(rows)
     frame.to_csv(path, index=False)
@@ -113,7 +98,7 @@ def screen_base(model, columns, base, partners, denominator, min_fraction, chunk
     if not constrained.any():
         raise SystemExit(
             f"--min-fraction {min_fraction} leaves no grid point at denominator {denominator}; "
-            f"use at least {int(np.ceil(min_fraction * denominator))}/{denominator} or raise --screen-grid"
+            f"choose at most {denominator // 3}/{denominator} or adjust --screen-grid"
         )
     col_index = {name: i for i, name in enumerate(columns)}
     base_idx = col_index[base]
@@ -194,7 +179,7 @@ def plot_marked_ternary(frame, elements, observed, output, min_fraction, note):
         xo, yo = barycentric_xy(observed[a], observed[b], observed[c])
         ax.scatter(xo, yo, s=22, facecolors="white", edgecolors="black",
                    linewidths=0.55, alpha=0.9, zorder=5,
-                   label=f"training data (n={len(observed)})")
+                   label=f"observed data (n={len(observed)})")
         ax.legend(frameon=False, fontsize=7, loc="upper left", bbox_to_anchor=(-0.01, 1.0))
 
     region = frame[np.all(frame[[f"fraction_{a}", f"fraction_{b}", f"fraction_{c}"]].to_numpy()
@@ -228,8 +213,8 @@ def build_overview(selected, fig_path):
     bases = list(dict.fromkeys(selected["base"].tolist()))
     per_row = int(selected.groupby("base").size().max())
     h = np.sqrt(3.0) / 2.0
-    fig, axes = plt.subplots(len(bases), per_row, figsize=(3.6 * per_row, 3.5 * len(bases)))
-    axes = np.atleast_2d(axes)
+    fig, axes = plt.subplots(len(bases), per_row, figsize=(3.6 * per_row, 3.5 * len(bases)),
+                             squeeze=False)
 
     for row, base in enumerate(bases):
         subset = selected[selected["base"] == base].reset_index(drop=True)
@@ -260,13 +245,13 @@ def build_overview(selected, fig_path):
             ax.text(1.02, -0.05, b, ha="left", va="top", fontsize=8, fontweight="bold")
             ax.text(0.5, h + 0.02, c, ha="center", va="bottom", fontsize=8, fontweight="bold")
             ax.set_title(f"#{int(info['rank'])}  {a}–{b}–{c}\npeak {float(info['peak_tc_K']):.2f} K, "
-                         f"std {float(info['peak_tc_std_K']):.2f} K, n={int(info['n_training_rows'])}",
+                         f"std {float(info['peak_tc_std_K']):.2f} K, n={int(info['n_observed_rows'])}",
                          fontsize=8)
         mappable = ScalarMappable(norm=norm, cmap="turbo")
         fig.colorbar(mappable, ax=axes[row, :].tolist(), shrink=0.85, pad=0.01,
                      label=f"{base}-based Tc (K)")
 
-    fig.suptitle("Top 5 ternary subsystems per base element — peak model-predicted Tc\n"
+    fig.suptitle(f"Top {per_row} ternary subsystems per base element — peak model-predicted Tc\n"
                  "Model prediction, not thermodynamic phase boundaries.", fontsize=12)
     fig.savefig(fig_path, dpi=160, bbox_inches="tight")
     plt.close(fig)
@@ -274,19 +259,27 @@ def build_overview(selected, fig_path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bases", nargs="*", default=["Ga", "Bi", "In", "Sn"])
+    parser.add_argument("--bases", nargs="+", default=["Ga", "Bi", "In", "Sn"])
     parser.add_argument("--top", type=int, default=5)
-    parser.add_argument("--screen-grid", type=int, default=50,
-                        help="grid denominator used for both screening and the final figures")
-    parser.add_argument("--final-grid", type=int, default=50)
+    parser.add_argument("--screen-grid", type=int, default=50, help="screening grid denominator")
+    parser.add_argument("--final-grid", type=int, default=50, help="final figure grid denominator")
     parser.add_argument("--min-fraction", type=float, default=0.2,
                         help="every one of the three elements must reach this fraction")
     parser.add_argument("--min-support", type=int, default=0,
-                        help="drop partner elements with fewer than N training rows")
+                        help="drop partner elements with fewer than N dataset rows")
     args = parser.parse_args()
+    if args.top < 1:
+        parser.error("--top must be positive")
+    for option, grid in (("--screen-grid", args.screen_grid), ("--final-grid", args.final_grid)):
+        if grid < 3:
+            parser.error(f"{option} must be at least 3")
+        if not 0 <= args.min_fraction <= (grid // 3) / grid + 1e-9:
+            parser.error(f"--min-fraction must be between 0 and {grid // 3}/{grid} for {option}={grid}")
 
-    model = joblib.load(MODEL_PATH)
-    columns = json.loads(COLS_PATH.read_text(encoding="utf-8"))
+    model, columns = load_artifacts()
+    unknown = sorted(set(args.bases) - set(columns))
+    if unknown:
+        parser.error(f"unknown base elements: {unknown}")
     data = pd.read_csv(DATA_PATH)
     support = {c: int((data[c] > 0).sum()) for c in columns}
     col_index = {name: i for i, name in enumerate(columns)}
@@ -294,6 +287,8 @@ def main():
     screens = []
     for base in args.bases:
         partners = [c for c in columns if c != base and support[c] >= args.min_support]
+        if len(partners) < 2:
+            parser.error(f"fewer than two partners for {base} at --min-support {args.min_support}")
         frame = screen_base(model, columns, base, partners, args.screen_grid, args.min_fraction)
         frame["rank"] = frame["max_tc_K"].rank(ascending=False, method="min").astype(int)
         frame["rank_free"] = frame["max_tc_free_K"].rank(ascending=False, method="min").astype(int)
@@ -360,7 +355,7 @@ def main():
                 ),
                 "mean_tc_K": round(float(frame["tc_mean_K"].mean()), 4),
                 "n_points_above_5K": int((frame["tc_mean_K"] > 5).sum()),
-                "n_training_rows": int(len(observed)),
+                "n_observed_rows": int(len(observed)),
                 "support_partner_a": int(row["support_partner_a"]),
                 "support_partner_b": int(row["support_partner_b"]),
                 "peak_tc_free_K": float(row["max_tc_free_K"]),
@@ -369,7 +364,7 @@ def main():
                 "figure": png_path.relative_to(ROOT).as_posix(),
             })
             print(f"[{base} #{rank + 1}] {tag}: {float(peak['tc_mean_K']):.2f} K @ {peak['formula']} "
-                  f"(base {float(peak[f'fraction_{base}']):.0%}, {len(observed)} training rows)")
+                  f"(base {float(peak[f'fraction_{base}']):.0%}, {len(observed)} observed rows)")
 
     selected = pd.DataFrame(selected_rows)
     selected.drop(columns=["grid_csv"]).to_csv(TAB_DIR / "base_scan_top_systems.csv", index=False)

@@ -105,10 +105,10 @@ def main():
     audit = [] if args.audit else None
     out, dropped = build_frame(source, audit=audit)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    out.to_csv(args.output, index=False)
+    out.to_csv(args.output, index=False, lineterminator="\n")
     if args.audit:
         args.audit.parent.mkdir(parents=True, exist_ok=True)
-        pd.DataFrame(audit).to_csv(args.audit, index=False)
+        pd.DataFrame(audit).to_csv(args.audit, index=False, lineterminator="\n")
 
     reasons = dropped["reason"].value_counts().to_dict() if len(dropped) else {}
     print(f"source rows        : {len(source):,}")

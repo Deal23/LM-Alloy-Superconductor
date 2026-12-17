@@ -31,9 +31,12 @@ def test_relocated_assets_exist():
 @pytest.mark.parametrize("args", [
     ["--help"], ["build", "--help"], ["predict", "--help"],
     ["scan", "--help"], ["anomaly", "--help"], ["elements", "--help"],
-    ["space", "--help"], ["screening", "--help"], ["verify"],
+    ["space", "--help"], ["screening", "--help"], ["train", "--help"],
+    ["plot-training", "--help"], ["verify"],
 ])
 def test_package_entry_point(args):
     result = subprocess.run([sys.executable, "-m", "lmsc", *args], cwd=ROOT,
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+    if "--help" in args:
+        assert "usage:" in result.stdout

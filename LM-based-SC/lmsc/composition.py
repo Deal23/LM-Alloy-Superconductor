@@ -4,6 +4,7 @@ Single source of truth for element definitions, formula parsing/normalization,
 and deterministic binary/ternary candidate generation.
 """
 import itertools
+import math
 import re
 
 EXCLUDED = frozenset({"O", "H"})
@@ -43,7 +44,8 @@ def parse_formula(formula, allowed=None, allow_zero=False):
     counts = {element: value for element, value in counts.items() if value > 0}
     if not counts or pos != len(text):
         raise ValueError(f"invalid formula: {formula!r}")
-    total = sum(counts.values())
+    # Built-in float summation changed in Python 3.12; keep frozen fractions stable.
+    total = math.fsum(counts.values())
     return dict(sorted((element, value / total) for element, value in counts.items()))
 
 

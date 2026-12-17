@@ -1,7 +1,9 @@
 
 import numpy as np
+import pandas as pd
 import pytest
 
+from lmsc.discovery import predict
 from lmsc.discovery.predict import search
 
 
@@ -34,3 +36,17 @@ def test_chunking_preserves_ranking_and_candidate_count():
     assert count == other_count == 7
     assert small["formula"].tolist() == large["formula"].tolist()
     assert small["tc_lcb_K"].is_monotonic_decreasing
+
+
+def test_first_search_creates_its_output_directory(tmp_path, monkeypatch):
+    output = tmp_path / "results" / "predictions" / "composition_optimization.csv"
+    monkeypatch.setattr(predict, "ROOT", tmp_path)
+    monkeypatch.setattr(predict, "SEARCH_OUT", output)
+    monkeypatch.setattr(predict, "load_artifacts", lambda: (DummyModel(), ["In", "Sn"]))
+    args = predict.build_parser().parse_args([
+        "--search", "--elements", "In", "Sn", "--components", "2", "--denominator", "4",
+    ])
+    predict.run_search(args)
+    result = pd.read_csv(output)
+    assert result["formula"].tolist() == ["In3Sn", "In2Sn2", "InSn3"]
+    assert result["candidate_count"].tolist() == [3, 3, 3]
