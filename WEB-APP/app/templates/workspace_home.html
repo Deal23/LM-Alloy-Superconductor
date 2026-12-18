@@ -13,10 +13,10 @@
 
   <section class="panel home-prediction" aria-labelledby="quick-heading">
     <div class="panel-title"><h3 id="quick-heading">快速预测 Tc</h3>
-      {% call help('预测说明') %}<p>输入化学式，用本地模型估算临界温度（K）。预测用于比较候选，不是对物态或超导性的实验判定。</p>{% endcall %}
+      {% call help('预测说明') %}<p id="dash-composition-hint">Ga3In 表示原子比 3:1；Ga:In=3:1 或 Ga:3, In:1 表示质量比 3:1。质量比会换算为原子分数，需使用按原子分数训练的模型。</p><p>本地模型估算的临界温度（K）用于比较候选，不是对物态或超导性的实验判定。</p>{% endcall %}
     </div>
-    <div class="quick-predict" role="search" aria-label="按化学式预测临界温度">
-      <input type="text" id="dash-formula" list="formula-examples" placeholder="化学式，例如 Nb3Sn" aria-label="首页快速预测化学式" spellcheck="false" autocomplete="off">
+    <div class="quick-predict" role="search" aria-label="按化学式或元素质量比预测临界温度">
+      <input type="text" id="dash-formula" list="formula-examples" placeholder="化学式 Nb3Sn 或质量比 Ga:In=3:1" aria-label="首页快速预测：化学式或元素质量比" aria-describedby="dash-composition-hint" spellcheck="false" autocomplete="off">
       <button type="button" class="btn btn-primary" id="btn-dash-predict">开始预测</button>
     </div>
   </section>

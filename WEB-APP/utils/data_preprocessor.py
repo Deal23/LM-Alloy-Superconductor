@@ -3,13 +3,10 @@ from .formula_parser import parse_formula
 
 
 def calculate_atomic_ratio(composition, element_mass):
-    total_atom = sum(
-        fraction / element_mass[element] for element, fraction in composition.items()
-    )
-    return {
-        element: (fraction / element_mass[element]) / total_atom
-        for element, fraction in composition.items()
-    }
+    """Normalize mass parts to atom fractions using the supplied molar masses."""
+    moles = {e: weight / element_mass[e] for e, weight in composition.items()}
+    total = sum(moles.values())
+    return {e: n / total for e, n in moles.items()}
 
 
 def preprocess_molecular_data(df):

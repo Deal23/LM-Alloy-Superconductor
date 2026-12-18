@@ -12,7 +12,7 @@ import uuid
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from matplotlib.ticker import PercentFormatter
+from matplotlib.transforms import Affine2D
 
 from app.config import config
 from app.services.models import ModelService, valid_model_key
@@ -23,6 +23,7 @@ JOBS = {}
 LOCK = threading.RLock()
 CHUNK = 4096
 PREVIEW_STEPS = 1000
+HOVER_STEPS = 64
 
 
 def validate(payload):
@@ -68,20 +69,31 @@ def submit(payload):
     return job_id
 
 
+def _sample_indices(steps, limit):
+    count = min(steps, limit)
+    return [round(i * steps / count) for i in range(count + 1)]
+
+
+def _on_triangle_grid(i, j, axis, steps):
+    # Include the whole sampled diagonal even when rounding makes steps-i asymmetric.
+    return i in axis and (j in axis or i + j == steps)
+
+
 def run(job_id, args):
     elements, steps, dpi, fixed, key, model, features, total = args
+    binary = len(elements) == 2
     output_dir = os.path.join(config.RESULTS_DIR, "phase")
     path = None
     try:
         os.makedirs(output_dir, exist_ok=True)
         fd, path = tempfile.mkstemp(prefix="phase_", suffix=".csv", dir=output_dir, text=True)
-        preview = []
-        indices = sorted(set(round(i * steps / min(steps, PREVIEW_STEPS)) for i in range(min(steps, PREVIEW_STEPS) + 1)))
-        display_grid = {(i, j) for i in indices for j in indices if i + j <= steps}
-        # Ensure the triangular boundary remains closed even when rounded indices differ.
-        display_grid |= {(i, steps - i) for i in indices}
+        preview, hover_rows = [], []
+        indices = _sample_indices(steps, PREVIEW_STEPS)
+        display_axis = set(indices)
+        # Subsample the preview indices, not the full grid: every tooltip is a rendered sample.
+        hover_axis = {indices[k] for k in _sample_indices(len(indices) - 1, HOVER_STEPS)}
         scale = 1 - sum(fixed)
-        iterator = ((i, 0) for i in range(steps + 1)) if len(elements) == 2 else ((i, j) for i in range(steps + 1) for j in range(steps + 1 - i))
+        iterator = ((i, 0) for i in range(steps + 1)) if binary else ((i, j) for i in range(steps + 1) for j in range(steps + 1 - i))
         minimum, maximum, done = float("inf"), float("-inf"), 0
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as file:
             writer = csv.writer(file)
@@ -102,7 +114,10 @@ def run(job_id, args):
                 minimum = min(minimum, float(predictions.min()))
                 maximum = max(maximum, float(predictions.max()))
                 for (i, j, row), tc in zip(chunk, predictions):
-                    if len(elements) == 2 or (i, j) in display_grid:
+                    if binary or _on_triangle_grid(i, j, display_axis, steps):
+                        if binary or _on_triangle_grid(i, j, hover_axis, steps):
+                            # Reuse the plotted position/Tc; retain the unprojected model input.
+                            hover_rows.append((len(preview), row))
                         preview.append((i / steps, j / steps, float(tc)))
                 done += len(chunk)
                 elapsed = time.time() - JOBS[job_id]["started_at"]
@@ -110,16 +125,17 @@ def run(job_id, args):
                     JOBS[job_id].update(completed=done, eta_seconds=round(elapsed / done * (total - done)))
                 chunk.clear()
             for i, j in iterator:
-                row = [i / steps, 1 - i / steps] if len(elements) == 2 else [scale * i / steps, scale * j / steps, scale * (steps - i - j) / steps, *fixed]
+                row = [i / steps, 1 - i / steps] if binary else [scale * i / steps, scale * j / steps, scale * (steps - i - j) / steps, *fixed]
                 chunk.append((i, j, row))
                 if len(chunk) >= CHUNK:
                     flush()
             flush()
         with LOCK:
             JOBS[job_id].update(stage="绘制图像", eta_seconds=None)
-        image = render(elements, fixed, preview, dpi)
+        image, hover = render(elements, fixed, preview, hover_rows, dpi)
         with LOCK:
-            JOBS[job_id].update(status="completed", image=image, path=path, model=ModelService.display_name(key, config.PROJECT_ROOT), min_tc=minimum, max_tc=maximum, elements=elements)
+            JOBS[job_id].update(status="completed", image=image, hover=hover, path=path, elements=elements,
+                                model=ModelService.display_name(key, config.PROJECT_ROOT), min_tc=minimum, max_tc=maximum)
     except Exception as exc:
         if path and os.path.exists(path):
             os.remove(path)
@@ -127,7 +143,27 @@ def run(job_id, args):
             JOBS[job_id].update(status="failed", error=str(exc))
 
 
-def render(elements, fixed, preview, dpi):
+def _save_png(fig, ax, dpi):
+    """Encode the PNG and map data coordinates to [0, 1] from its top-left corner."""
+    data_to_png = None
+
+    def capture(event):
+        nonlocal data_to_png
+        # savefig draws for layout, then draws the actual cropped raster. Keep the
+        # last transform before savefig restores the original DPI and figure bbox.
+        width, height = event.canvas.get_width_height(physical=True)
+        data_to_png = ax.transData.frozen() + Affine2D().scale(1 / width, -1 / height).translate(0, 1)
+
+    callback = fig.canvas.mpl_connect("draw_event", capture)
+    try:
+        with io.BytesIO() as buf:
+            fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight", facecolor="white")
+            return base64.b64encode(buf.getbuffer()).decode("ascii"), data_to_png
+    finally:
+        fig.canvas.mpl_disconnect(callback)
+
+
+def render(elements, fixed, preview, hover_rows, dpi):
     data = np.asarray(preview)
     with _plot_lock:
         fig, ax = plt.subplots(figsize=(7, 6), constrained_layout=True)
@@ -137,36 +173,44 @@ def render(elements, fixed, preview, dpi):
                 title += " | " + ", ".join(f"{e} {v * 100:g} at.%" for e, v in zip(elements[3:], fixed))
             fig.suptitle(title, x=.05, ha="left", fontsize=11)
             if len(elements) == 2:
-                ax.plot(data[:, 0] * 100, data[:, 2], color="#078b91")
+                x, y = data[:, 0] * 100, data[:, 2]
+                ax.plot(x, y, color="#078b91")
                 ax.set_xlabel(f"{elements[0]} (at.%)")
                 ax.set_ylabel("Predicted Tc (K)")
                 ax.set_xlim(0, 100)
                 ax.grid(alpha=.2)
+                xmin, xmax = ax.get_xlim()
+                ymin, ymax = ax.get_ylim()
+                domain = [(xmin, ymin), (xmax, ymin), (xmax, ymax), (xmin, ymax)]
             else:
                 # i=A, j=B, remainder=C; coordinates respect all three vertices.
                 a, b = data[:, 0], data[:, 1]
                 c = 1 - a - b
                 x, y = b + .5 * c, np.sqrt(3) / 2 * c
                 color = ax.tricontourf(x, y, data[:, 2], levels=20, cmap="viridis")
-                draw_ternary_axes(ax, elements)
+                domain = draw_ternary_axes(ax, elements)
                 ax.set_aspect("equal"); ax.axis("off")
                 fig.colorbar(color, ax=ax, label="Predicted Tc (K)", shrink=.7)
-            buf = io.BytesIO()
-            fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight", facecolor="white")
-            return base64.b64encode(buf.getvalue()).decode("ascii")
+            image, data_to_png = _save_png(fig, ax, dpi)
+            indices = [k for k, _ in hover_rows]
+            positions = data_to_png.transform(np.column_stack((x[indices], y[indices]))).tolist()
+            points = [{"x": px, "y": py, "fractions": row, "tc": preview[k][2]}
+                      for (px, py), (k, row) in zip(positions, hover_rows)]
+            return image, {"domain": data_to_png.transform(domain).tolist(), "points": points}
         finally:
             plt.close(fig)
 
 
 def draw_ternary_axes(ax, elements):
-    """Draw each composition axis with identical outward spacing in points."""
+    """Draw the three axes with equal outward spacing and return their A, B, C vertices."""
     height = np.sqrt(3) / 2
-    ax.plot([0, 1, .5, 0], [0, 0, height, 0], color="#37474f")
+    a, b, c = (0, 0), (1, 0), (.5, height)
+    ax.plot(*zip(a, b, c, a), color="#37474f")
     # Each axis is oriented in its component's increasing direction.
     axes = [
-        ((0, 0), (1, 0), (0, -1), elements[1], 0),
-        ((1, 0), (.5, height), (height, .5), elements[2], -60),
-        ((.5, height), (0, 0), (-height, .5), elements[0], 60),
+        (a, b, (0, -1), elements[1], 0),
+        (b, c, (height, .5), elements[2], -60),
+        (c, a, (-height, .5), elements[0], 60),
     ]
     for start, end, outward, element, rotation in axes:
         for value in range(0, 101, 20):
@@ -179,3 +223,4 @@ def draw_ternary_axes(ax, elements):
         ax.annotate(f"{element} (at.%)", middle,
                     xytext=(outward[0] * 34, outward[1] * 34), textcoords="offset points",
                     ha="center", va="center", rotation=rotation, rotation_mode="anchor")
+    return [a, b, c]

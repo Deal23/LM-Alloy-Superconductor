@@ -243,7 +243,7 @@ def predict():
     if model_key is not None and not valid_model_key(model_key):
         return _invalid_model_key()
     if not isinstance(formula, str) or not formula.strip():
-        return jsonify({"error": "请提供非空的化学式字符串"}), 400
+        return jsonify({"error": "请提供非空的化学式或元素质量比，例如 Ga3In 或 Ga:In=3:1"}), 400
     result = ModelService.predict_formula(formula.strip(), model_key, config.PROJECT_ROOT)
     return jsonify(result)
 
@@ -257,9 +257,9 @@ def batch_predict():
     if model_key is not None and not valid_model_key(model_key):
         return _invalid_model_key()
     if not isinstance(formulas, list) or not formulas or not all(isinstance(f, str) for f in formulas):
-        return jsonify({"error": "请提供非空的化学式字符串列表"}), 400
+        return jsonify({"error": "请提供非空的配方字符串列表，每项为化学式或元素质量比"}), 400
     if len(formulas) > 1000:
-        return jsonify({"error": "单次最多预测 1000 个化学式，请分批提交"}), 400
+        return jsonify({"error": "单次最多预测 1000 条配方，请分批提交"}), 400
     if model_key is None:
         # Bind even a default batch to one key; another request can switch the active model.
         model_key = ModelService.default_prediction_key(config.PROJECT_ROOT)

@@ -67,6 +67,22 @@ test('custom training offers a composition holdout by default and an explicit, s
   for (const formula of ['Nb3Sn', 'MgB2', 'Ga0.8In0.2V3', 'Ba0.5In0.5']) assert.ok(examples.includes(`value="${formula}"`));
 });
 
+test('quick, single and batch inputs distinguish atomic formulas from explicit mass ratios', () => {
+  const template = name => fs.readFileSync(path.join(__dirname, '../app/templates', name), 'utf8');
+  const html = template('index.html'), home = template('workspace_home.html');
+  for (const [page, id] of [[home, 'dash-formula'], [html, 'predict-input']]) {
+    const field = page.match(new RegExp(`<input[^>]+id="${id}"[^>]*>`))[0];
+    assert.match(field, /list="formula-examples"/);
+    const hintId = field.match(/aria-describedby="([^"]+)"/)[1];
+    const hint = page.match(new RegExp(`<p[^>]+id="${hintId}"[^>]*>(.*?)</p>`))[1];
+    assert.match(hint, /Ga3In.*原子比/); assert.match(hint, /Ga:In=3:1.*Ga:3, In:1.*质量比/);
+  }
+  const options = html.match(/<datalist id="formula-examples">[\s\S]*?<\/datalist>/)[0];
+  for (const text of ['Ga3In', 'Ga:In=3:1', 'Ga:3, In:1']) assert.ok(options.includes(`value="${text}"`));
+  assert.match(html, /<label for="batch-input">[^<]*质量比/);
+  assert.match(html, /质量比独占一行[^<]*纯化学式行[^<]*逗号或分号/);
+});
+
 test('a hidden invalid tree parameter is revealed before submitting training', async () => {
   const {run, elements} = createContext();
   run(`const invalid = {focus() { this.focused = true; }, reportValidity() { this.reported = true; }};
@@ -151,6 +167,46 @@ test('prediction errors are rendered as text rather than executable markup', () 
   run(`renderPredictionResult({ error: '<script>alert(1)</script>' })`);
   assert.match(elements.get('predict-result').innerHTML, /&lt;script&gt;/);
   assert.doesNotMatch(elements.get('predict-result').innerHTML, /<script>/);
+});
+
+test('quick and single predictions send original compositions with the selected model and reuse them in history', async () => {
+  const {run, elements} = createContext();
+  run(`let sent = [], tabs = [];
+    switchTab = tab => tabs.push(tab); $('predict-input').focus = () => {};
+    setLoading = refreshStatus = () => {}; $('predict-model').value = 'selected';
+    fetchJson = async (url, opts) => {
+      const payload = JSON.parse(opts.body); sent.push([url, opts.method, payload]);
+      if (payload.formula === 'Ga:In=bad') return { error: '<质量比无效>' };
+      const mass = payload.formula !== 'Ga3In';
+      return { formula: payload.formula, model: 'model', predicted_tc: mass ? 6 : 3,
+        ...(mass && {input_basis:'mass_ratio', atomic_fractions:{Ga:0.831658928, In:0.168341072}}) };
+    };`);
+  const converted = () => assert.match(elements.get('predict-result').innerHTML, /at\.%.*Ga 83\.17.*In 16\.83/);
+  const group = 'Ga：In＝3：1', pairs = 'Ga:3, In:1';
+  await run(`$('dash-formula').value = ' ${group} '; quickPredict()`);
+  assert.deepEqual(Array.from(run('tabs')), ['predict']); assert.equal(elements.get('predict-input').value, group);
+  assert.match(elements.get('predict-result').innerHTML, /原始质量比：Ga：In＝3：1/); converted();
+  await run(`$('predict-input').value = ' ${pairs} '; handlePredict()`); converted();
+  assert.match(elements.get('history-list').innerHTML, /data-formula="Ga：In＝3：1" data-target="predict-input"/);
+  assert.match(elements.get('history-list').innerHTML, /data-formula="Ga:3, In:1" data-target="predict-input"/);
+  await run(`$('predict-input').value = 'Ga3In'; handlePredict()`);
+  assert.doesNotMatch(elements.get('predict-result').innerHTML, /原始质量比|at\.%/);
+  await run(`$('predict-input').value = 'Ga:In=bad'; handlePredict()`);
+  assert.match(elements.get('predict-result').innerHTML, /&lt;质量比无效&gt;/);
+  assert.deepEqual(Array.from(run('state.predictions'), r => r.formula), ['Ga3In', pairs, group]);
+  assert.deepEqual(JSON.parse(run('JSON.stringify(sent)')), [group, pairs, 'Ga3In', 'Ga:In=bad'].map(formula =>
+    ['/api/predict', 'POST', {formula, model_key: 'selected'}]));
+});
+
+test('single mass results escape original inputs, element labels and history attributes', () => {
+  const {run, elements} = createContext();
+  run(`const sample = {input_basis:'mass_ratio', formula:'Ga:3, In:"<note>"', predicted_tc:1,
+    atomic_fractions:{Ga:1, '<trace>':1e-10}};
+    renderPredictionResult(sample); state.predictions = [sample]; renderPredictionHistory();`);
+  const html = elements.get('predict-result').innerHTML;
+  assert.match(html, /&quot;&lt;note&gt;&quot;/); assert.match(html, /&lt;trace&gt; 1\.00e-8/);
+  assert.doesNotMatch(html, /<trace>|<note>/);
+  assert.match(elements.get('history-list').innerHTML, /data-formula="Ga:3, In:&quot;&lt;note&gt;&quot;"/);
 });
 
 test('missing validation metrics are not rendered as a zero reliability score', () => {
@@ -369,8 +425,9 @@ test('phase slices show fixed percentages only for named extra elements and igno
   const {run, elements} = createContext();
   run(`$('phase-steps').value = '4'; $('phase-model').value = 'selected'; $('phase-dpi').value = '72';
     $('phase-elements').value = 'Ga In Sn Bi Zn'; $('phase-fixed').value = '10, 5'; updatePhaseEstimate();
-    const sent = []; setLoading = () => {}; setTimeout = resolve => resolve();
-    fetchJson = async (url, opts) => opts ? (sent.push(JSON.parse(opts.body)), {job_id:'test'}) :
+    const sent = [], probes = []; phaseProbe = {setResult: r => probes.push(r?.job_id ?? null)};
+    setLoading = () => {}; setTimeout = resolve => resolve();
+    fetchJson = async (url, opts) => opts ? (sent.push(JSON.parse(opts.body)), {job_id:'test' + sent.length}) :
       {status:'completed', completed:15, total:15, min_tc:0, max_tc:5, image:'img'};`);
   assert.equal(elements.get('phase-fixed-field').hidden, false);
   assert.equal(elements.get('phase-fixed-label').textContent, '固定 Bi、Zn（at.%）');
@@ -379,6 +436,11 @@ test('phase slices show fixed percentages only for named extra elements and igno
   assert.equal(elements.get('phase-fixed-field').hidden, true);
   await run(`generatePhase()`);
   assert.equal(run(`JSON.stringify(sent.map(call => call.fixed_percentages))`), '[[10,5],[]]');
+  assert.equal(run('JSON.stringify(probes)'), '[null,"test1",null,"test2"]'); // Clear the previous reading before each job.
+  run(`toast = () => {}; fetchJson = async () => { throw Error('计算失败'); };`);
+  await run('generatePhase()');
+  assert.equal(run('probes.at(-1)'), null);
+  assert.ok(elements.get('phase-image-wrap').hidden && elements.get('btn-phase-csv').disabled);
   assert.equal(elements.get('phase-fixed').disabled, true);
   assert.equal(elements.get('phase-fixed').value, '10, 5');
 });

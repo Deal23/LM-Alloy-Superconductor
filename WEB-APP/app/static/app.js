@@ -638,11 +638,20 @@ async function handleDeleteModel(key) {
 // Prediction
 // ------------------------------------------------------------------
 
+function quickPredict() {
+  const formula = $('dash-formula').value.trim();
+  if (!formula) { $('dash-formula').focus(); return toast('请输入化学式或元素质量比。'); }
+  $('predict-input').value = formula;
+  switchTab('predict');
+  $('predict-input').focus();
+  return handlePredict();
+}
+
 async function handlePredict() {
   if ($('btn-predict').disabled) return;
   const input = $('predict-input');
   const formula = input.value.trim();
-  if (!formula) return toast('请输入化学式', 'error');
+  if (!formula) return toast('请输入化学式或元素质量比', 'error');
   if ($('predict-model').disabled && !$('predict-model').value) return toast('预测需要本地模型。可先训练，也可去样本馆查看数据记录。');
 
   const btn = $('btn-predict');
@@ -674,6 +683,12 @@ function reliabilityBadge(level) {
   return level === '高' ? 'badge-success' : level === '中' ? 'badge-warning' : level === '低' ? 'badge-danger' : '';
 }
 
+function atomicPercentText(fractions) {
+  return Object.entries(fractions || {}).map(([element, fraction]) =>
+    `${element} ${recordedNumber(Number.isFinite(fraction) ? fraction * 100 : null, 2)}`
+  ).join(' · ') || '未记录';
+}
+
 function renderPredictionResult(res) {
   const container = $('predict-result');
   if (res.error) {
@@ -687,12 +702,14 @@ function renderPredictionResult(res) {
   const hasReference = Number.isFinite(d.nearest_distance_pp);
   const levelClass = reliabilityBadge(r.level);
   const score = Number.isFinite(r.score) ? Math.max(0, Math.min(100, r.score)) : null;
+  const mass = res.input_basis === 'mass_ratio';
 
   container.innerHTML = `
     <div class="result">
       <div class="result-header">
         <div>
-          <div class="result-formula">${escapeHtml(res.formula)}</div>
+          <div class="result-formula">${mass ? '原始质量比：' : ''}${escapeHtml(res.formula)}</div>
+          ${mass ? `<div class="prediction-model">换算原子百分比（at.%）：${escapeHtml(atomicPercentText(res.atomic_fractions))}</div>` : ''}
           <div class="prediction-model">模型：${escapeHtml(res.model)}</div>
         </div>
         <div style="text-align:right">
@@ -726,24 +743,26 @@ function renderPredictionHistory() {
 }
 
 function parseBatchInput(raw) {
-  return raw.split(/[\n,，;；]+/).map(s => s.trim()).filter(Boolean);
+  // Keep a ratio (even a malformed one) intact for the service to interpret.
+  return raw.split(/[\r\n]+/).flatMap(line => /[:：=＝]/.test(line) ? [line] : line.split(/[,，;；]+/))
+    .map(s => s.trim()).filter(Boolean);
 }
 
 function updateBatchCount() {
   const count = parseBatchInput($('batch-input').value).length;
-  $('batch-count').textContent = count ? `已输入 ${count} 个化学式` : '每行一个化学式';
+  $('batch-count').textContent = count ? `已输入 ${count} 条组成` : '0 条';
 }
 
 async function handleBatchPredict() {
   if ($('btn-batch-predict').disabled) return;
   const area = $('batch-input');
   const raw = area.value.trim();
-  if (!raw) return toast('请输入化学式列表', 'error');
+  if (!raw) return toast('请输入化学式或元素质量比列表', 'error');
   if ($('batch-model').disabled && !$('batch-model').value) return toast('请先训练或加载本地模型，配方会保留在这里。');
 
   const formulas = parseBatchInput(raw);
-  if (!formulas.length) return toast('未解析到有效化学式', 'error');
-  if (formulas.length > 1000) return toast('一次最多预测 1000 个化学式，请分批提交。', 'error');
+  if (!formulas.length) return toast('未找到可提交的组成', 'error');
+  if (formulas.length > 1000) return toast('一次最多预测 1000 条组成，请分批提交。', 'error');
 
   const btn = $('btn-batch-predict');
   setLoading(btn, true, '批量预测中');
@@ -763,7 +782,7 @@ async function handleBatchPredict() {
       if (modelKey) payload.model_key = modelKey;
       const data = await fetchJson(API.batchPredict, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), timeout: 300000 });
       if (data.error) throw new Error(data.error);
-      if (!Array.isArray(data.results) || data.results.length !== batch.length) throw new Error('返回条数与提交的化学式数量不符，无法对应输入序号。');
+      if (!Array.isArray(data.results) || data.results.length !== batch.length) throw new Error('返回条数与提交的组成数量不符，无法对应输入序号。');
       results.push(...data.results.map((result, index) => ({
         ...(!result?.model_key ? requestedModel : {}), ...result, formula: batch[index],
       })));
@@ -844,7 +863,7 @@ function renderBatchResults(results) {
         <button type="button" class="btn btn-secondary btn-sm" id="btn-export-batch-view" aria-label="导出当前 CSV，按所见行与顺序" hidden>导出当前 CSV</button></div>
     </div>
     <div class="table-scroll"><table class="data-table" aria-label="批量预测结果">
-      <thead><tr><th>输入序号</th><th>化学式</th><th>Tc (K)</th><th>可靠度</th><th>评分</th></tr></thead>
+      <thead><tr><th>输入序号</th><th>输入组成</th><th>Tc (K)</th><th>可靠度</th><th>评分</th></tr></thead>
       <tbody id="batch-rows">${rows.map(batchTableRow).join('')}</tbody>
     </table></div>`;
 
@@ -872,7 +891,7 @@ function renderBatchResults(results) {
     min.value = ''; status.value = 'all'; order.value = 'input'; updateView();
   });
   $('btn-export-batch').addEventListener('click', () => exportBatchCsv(rows));
-  exportView.addEventListener('click', () => exportBatchCsv(visible, true));
+  exportView.addEventListener('click', () => exportBatchCsv(visible, true, rows));
   container.style.display = 'block';
 }
 
@@ -883,9 +902,16 @@ function csvCell(value) {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
-function exportBatchCsv(entries = indexedBatchRows(state.batchResults), currentView = false) {
+function isMassRatioRow({ formula, input_basis }) {
+  // Even on failure, an element followed by ':' (or 'Ga/In=…') starts a mass declaration, not a formula.
+  return input_basis === 'mass_ratio' || /^\s*[A-Z][a-z]?\s*(?:[:：]|[/／].*[=＝])/.test(formula);
+}
+
+function exportBatchCsv(entries = indexedBatchRows(state.batchResults), currentView = false, allRows = entries) {
   if (!entries.length) return;
-  const rows = [['formula', 'predicted_tc_K', 'reliability_level', 'reliability_score', 'error', 'input_index', 'model_key', 'model'],
+  // A filtered view keeps the schema of the whole batch, even if all ratio rows are hidden.
+  const inputColumn = allRows.some(({ result }) => isMassRatioRow(result)) ? 'composition' : 'formula';
+  const rows = [[inputColumn, 'predicted_tc_K', 'reliability_level', 'reliability_score', 'error', 'input_index', 'model_key', 'model'],
     ...entries.map(({ result: r, number, tc }) => {
       const score = r.reliability?.score;
       const prediction = tc === null ? [null, null, null, batchFailure(r)]
@@ -1433,7 +1459,16 @@ function stopTask() {
 // Visualization
 // ------------------------------------------------------------------
 
-let phaseResult = null;
+let phaseResult = null, phaseProbe = null;
+
+function clearPhaseResult() {
+  phaseResult = null;
+  phaseProbe?.setResult(null);
+  $('phase-image-wrap').hidden = true;
+  $('btn-phase-png').disabled = true;
+  $('btn-phase-csv').disabled = true;
+}
+
 function updatePhaseEstimate() {
   const elements = $('phase-elements').value.split(/[,，\s]+/).filter(Boolean);
   const validElements = elements.length >= 2 && elements.length <= 10 && new Set(elements).size === elements.length && elements.every(e => /^[A-Z][a-z]?$/.test(e));
@@ -1459,10 +1494,7 @@ async function generatePhase() {
   if (count > 100000 && !confirm(`将计算 ${count.toLocaleString()} 个点并保存完整 CSV，可能耗时很长且占用大量磁盘。继续？`)) return;
   const btn = $('btn-phase');
   setLoading(btn, true, '计算中');
-  $('btn-phase-png').disabled = true;
-  $('btn-phase-csv').disabled = true;
-  $('phase-image-wrap').hidden = true;
-  phaseResult = null;
+  clearPhaseResult();
   ['phase-elements', 'phase-model', 'phase-steps', 'phase-fixed', 'phase-dpi'].forEach(id => { $(id).disabled = true; });
   $('phase-progress').hidden = false;
   $('phase-progress').value = 0;
@@ -1480,6 +1512,7 @@ async function generatePhase() {
     data.job_id = started.job_id;
     phaseResult = data;
     $('phase-image').src = `data:image/png;base64,${data.image}`;
+    phaseProbe?.setResult(data);
     $('phase-image-wrap').hidden = false;
     $('btn-phase-png').disabled = false;
     $('btn-phase-csv').disabled = false;
@@ -1781,14 +1814,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     try { localStorage.setItem('lmsc-theme', theme); } catch (_) { /* storage is optional */ }
     updateThemeLabel();
   });
-  const quickPredict = () => {
-    const formula = $('dash-formula').value.trim();
-    if (!formula) { $('dash-formula').focus(); return toast('请输入或选择化学式。'); }
-    $('predict-input').value = formula;
-    switchTab('predict');
-    $('predict-input').focus();
-    handlePredict();
-  };
   $('btn-dash-predict').addEventListener('click', quickPredict);
   $('dash-formula').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) quickPredict(); });
   document.addEventListener('focusin', e => closeHelp(e.target.closest('.help-popover')));
@@ -1839,6 +1864,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('btn-analysis-back').addEventListener('click', () => switchTab('data'));
   $$('.analysis-download').forEach(button => button.addEventListener('click', () => downloadAnalysisChart(button.dataset.chart)));
   $('btn-analysis').addEventListener('click', loadDatasetAnalysis);
+  phaseProbe = PhaseHover.attach($('phase-image'), $('phase-marker'), $('phase-tip'), $('phase-hover-hint'));
   $('btn-phase').addEventListener('click', generatePhase);
   $('btn-phase-png').addEventListener('click', () => downloadPhase('png'));
   $('btn-phase-csv').addEventListener('click', () => downloadPhase('csv'));
@@ -1846,10 +1872,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     $(id).addEventListener('input', () => {
       updatePhaseEstimate();
       if (!phaseResult) return;
-      phaseResult = null;
-      $('btn-phase-png').disabled = true;
-      $('btn-phase-csv').disabled = true;
-      $('phase-image-wrap').hidden = true;
+      clearPhaseResult();
       $('phase-status').textContent = '参数已更改，请重新生成。';
     });
   });

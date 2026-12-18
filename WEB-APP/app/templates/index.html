@@ -8,7 +8,7 @@
   <meta name="description" content="查询合金记录、设计与复核实验配比、分析电阻转变，并用本地模型比较候选配方。">
   <title>LMSC · 液态金属基合金超导</title>
   <script>try { document.documentElement.dataset.theme = localStorage.getItem('lmsc-theme') || 'light'; } catch (_) { /* storage is optional */ }</script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=17">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=18">
   <link rel="stylesheet" href="{{ url_for('static', filename='sample-atlas.css') }}?v=4">
   <link rel="stylesheet" href="{{ url_for('static', filename='recipe-planner.css') }}?v=8">
   <link rel="stylesheet" href="{{ url_for('static', filename='workspace.css') }}?v=4">
@@ -38,6 +38,8 @@
     <datalist id="formula-examples">
       <option value="Nb3Sn"></option><option value="Ga0.8In0.2V3"></option>
       <option value="Ba0.5In0.5"></option><option value="MgB2"></option>
+      <option value="Ga3In" label="原子比 3:1"></option>
+      <option value="Ga:In=3:1" label="质量比 3:1"></option><option value="Ga:3, In:1" label="质量比 3:1"></option>
     </datalist>
     <main class="main">
       <header class="topbar">
@@ -68,11 +70,12 @@
             <div class="panel-title"><h3>预测临界温度</h3>{% call help('可靠度说明') %}<p>启发式评分综合树间差异（35%）、训练配方邻近度（30%）、验证 R²（25%）和预测温度范围（10%）。75 分及以上为高，50 至不足 75 分为中，其余为低；没有有效的验证 R² 时不评分。</p><p>邻近度只对照这个模型实际用于训练的配方。相似不等于预测准确，评分不是实验成功概率，树间离散范围也不是经校准的置信区间。</p>{% endcall %}</div>
             <div class="form-grid">
               <div class="form-group full">
-                <label for="predict-input">化学式</label>
+                <label for="predict-input">化学式或元素质量比</label>
                 <div class="input-with-action">
-                  <input type="text" id="predict-input" list="formula-examples" placeholder="例如 Nb3Sn" spellcheck="false" autocomplete="off">
-                  <button type="button" class="input-clear" id="btn-clear-predict" aria-label="清空化学式">×</button>
+                  <input type="text" id="predict-input" list="formula-examples" placeholder="Ga3In 或 Ga:In=3:1" aria-describedby="predict-composition-hint" spellcheck="false" autocomplete="off">
+                  <button type="button" class="input-clear" id="btn-clear-predict" aria-label="清空输入组成">×</button>
                 </div>
+                <p class="research-note" id="predict-composition-hint">Ga3In 表示原子比 3:1；Ga:In=3:1 或 Ga:3, In:1 表示质量比 3:1。质量比需选用按原子分数训练的模型。</p>
               </div>
               <div class="form-group">
                 <label for="predict-model">模型</label>
@@ -86,7 +89,7 @@
           </div>
 
           <div class="panel" id="prediction-history" hidden>
-            <h3 class="panel-title">最近预测</h3>
+            <h3 class="panel-title">最近预测 <span class="panel-caption">点击回填原始输入</span></h3>
             <div class="history-list" id="history-list"></div>
           </div>
 
@@ -96,16 +99,17 @@
         <section class="section" id="section-batch">
           <div class="notice" id="batch-model-empty" hidden><span>预测需要本地模型。</span><button class="text-button" type="button" data-open-tab="train">前往训练 →</button></div>
           <div class="panel">
-            <div class="panel-title"><h3>批量预测 Tc</h3>{% call help('批量输入说明') %}<p>用换行或逗号分隔化学式，单次最多 1,000 条。</p><p id="batch-resource"></p>{% endcall %}</div>
+            <div class="panel-title"><h3>批量预测 Tc</h3>{% call help('批量输入说明') %}<p>单次最多 1,000 条。Ga3In 按原子比解释；Ga:In=3:1 和 Ga:3, In:1 都是质量比，需选用按原子分数训练的模型。</p><p id="batch-resource"></p>{% endcall %}</div>
             <div class="form-grid">
               <div class="form-group full">
-                <label for="batch-input">化学式列表</label>
-                <textarea id="batch-input" placeholder="Nb3Sn
-MgB2
-Ba0.5In0.5"></textarea>
+                <label for="batch-input">化学式或元素质量比列表</label>
+                <textarea id="batch-input" aria-describedby="batch-input-hint" spellcheck="false" placeholder="Nb3Sn
+Ga:In=3:1
+Ga:3, In:1"></textarea>
+                <p class="research-note" id="batch-input-hint">每条质量比独占一行；混合输入时用换行分隔。纯化学式行也可用中英文逗号或分号分隔。</p>
               </div>
               <div class="form-group">
-                <label>模型</label>
+                <label for="batch-model">模型</label>
                 <select id="batch-model"></select>
               </div>
               <div class="form-group" style="display:flex;align-items:flex-end">
@@ -296,7 +300,7 @@ MgB2,39</pre>{% endcall %}</div>
 
         <section class="section" id="section-phase">
           <div class="panel">
-            <div class="panel-title"><h3>组成与预测 Tc</h3>{% call help('如何读成分图') %}<p>前两种或前三种元素变化，其余组分固定。三角坐标是变化组分归一化后的原子百分比，颜色表示预测 Tc（K），不表示物相稳定性。</p>{% endcall %}</div>
+            <div class="panel-title"><h3>组成与预测 Tc</h3>{% call help('如何读成分图') %}<p>前两种或前三种元素变化，其余组分固定。三角坐标是变化组分归一化后的原子百分比；悬停读数显示整份配方，包括固定组分。三角图的颜色表示预测 Tc（K），不表示物相稳定性。</p>{% endcall %}</div>
             <div class="form-grid">
               <div class="form-group"><label for="phase-elements">元素（2–10 种）</label><input id="phase-elements" type="text" value="Ga, In, Sn" placeholder="Ga, In, Sn"></div>
               <div class="form-group"><label for="phase-model">模型</label><select id="phase-model"></select></div>
@@ -308,7 +312,14 @@ MgB2,39</pre>{% endcall %}</div>
             <p class="research-note" id="phase-estimate"></p>
             <progress id="phase-progress" max="100" value="0" hidden></progress>
             <p class="research-note" id="phase-status" role="status"></p>
-            <div class="phase-image-wrap" id="phase-image-wrap" hidden><img id="phase-image" alt="预测 Tc 成分相图"></div>
+            <div class="phase-image-wrap" id="phase-image-wrap" hidden>
+              <div class="phase-image-stage">
+                <img id="phase-image" alt="预测 Tc 成分相图" aria-describedby="phase-hover-hint" draggable="false">
+                <span class="phase-marker" id="phase-marker" aria-hidden="true" hidden></span>
+                <output class="phase-tip" id="phase-tip" aria-live="polite" aria-atomic="true" hidden></output>
+              </div>
+              <p class="research-note" id="phase-hover-hint"></p>
+            </div>
           </div>
         </section>
 
@@ -495,6 +506,7 @@ MgB2,39</pre>{% endcall %}</div>
   <script src="{{ url_for('static', filename='composition-trend-view.js') }}?v=1"></script>
   <script src="{{ url_for('static', filename='recipe-workflow.js') }}?v=5"></script>
   <script src="{{ url_for('static', filename='recipe-planner.js') }}?v=9"></script>
-  <script src="{{ url_for('static', filename='app.js') }}?v=35"></script>
+  <script src="{{ url_for('static', filename='phase-hover.js') }}?v=1"></script>
+  <script src="{{ url_for('static', filename='app.js') }}?v=37"></script>
 </body>
 </html>

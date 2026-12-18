@@ -125,6 +125,40 @@ test('full and visible CSVs keep the original five columns, source, blanks and s
   assert.deepEqual(await lines(again), [header, ...all]); assert.deepEqual(w.requests, []);
 });
 
+test('mixed batch preserves ratio lines, duplicates and malformed inputs through prediction and export', async () => {
+  const grouped = 'Ga：In＝3：1', pairs = 'Ga:3, In:1';
+  const errors = ['Ga：3； In："<bad>"', '=bad,"x"', 'Nb;Ga:3, In:1'];
+  const entries = ['Ga3In', 'Nb', grouped, pairs, 'Ga3In', ...errors];
+  const w = bench(({ formulas }) => ({ results: formulas.map(formula => {
+    if (errors.includes(formula)) return { error: '@解析失败' };
+    if ([grouped, pairs].includes(formula)) return { predicted_tc: 2.5, input_basis: 'mass_ratio' };
+    return { predicted_tc: 2.5 };
+  }) }));
+  w.el('batch-model').value = 'selected';
+  w.el('batch-input').value = `Ga3In，Nb\r\n  ${grouped} \n${pairs}\nGa3In\n${errors.join('\n')}`;
+  await w.run('handleBatchPredict()');
+  assert.deepEqual(w.requests, [{ url: '/api/batch_predict', payload: { formulas: entries, model_key: 'selected' } }]);
+  assert.deepEqual(Array.from(w.run('state.batchResults'), r => r.formula), entries);
+  assert.match(w.root.innerHTML, /<th>输入组成<\/th>/);
+  assert.match(w.el('batch-rows').innerHTML, /&quot;&lt;bad&gt;&quot;/);
+  w.el('btn-export-batch').events.click();
+  const [header, ...lines] = (await w.downloads[0].blob.text()).split('\r\n');
+  assert.equal(header, '"composition","predicted_tc_K","reliability_level","reliability_score","error","input_index","model_key","model"');
+  assert.equal(lines[3], '"Ga:3, In:1","2.5","","","","4","selected",""');
+  assert.equal(lines[5], `"Ga：3； In：""<bad>""","","","","'@解析失败","6","selected",""`);
+  assert.equal(lines[6], `"'=bad,""x""","","","","'@解析失败","7","selected",""`);
+});
+
+test('failed ratios without metadata determine the whole-batch schema, even when filtered out', async () => {
+  for (const ratio of ['Ga:In=3:1', 'Ga：3； In：1', 'Ga:3, In', 'Ga：bad；In：bad']) {
+    const w = bench();
+    w.render([{ formula: ratio, error: '模型不可用' }, { formula: 'Ga3In', predicted_tc: 2 }]);
+    w.field('status', 'success'); w.el('btn-export-batch-view').events.click();
+    const text = await w.downloads[0].blob.text();
+    assert.match(text, /^"composition",/); assert.match(text, /\r\n"Ga3In","2",/);
+  }
+});
+
 test('chunked prediction binds result rows to submitted formulas even if a reply omits or rewrites one', async () => {
   const w = bench(({ formulas }) => ({ results: formulas.map((_, i) => i === 1 ? { error: '<bad>' } : { formula: 'canonical', predicted_tc: 0 }) }));
   const formulas = [...Array(10).fill('Ga'), 'Sn', 'Ga'];

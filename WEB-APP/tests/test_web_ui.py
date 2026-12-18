@@ -51,6 +51,7 @@ def test_workspace_renders_without_models(client):
     parser.feed(response.get_data(as_text=True))
     assert len(parser.ids) == len(set(parser.ids))
     assert parser.idrefs <= set(parser.ids)  # Moving copy into disclosures must not disconnect the fields it explains.
+    assert {"phase-image", "phase-marker", "phase-tip", "phase-hover-hint"} <= set(parser.ids)
     assert {"dash-formula", "formula-examples", "btn-dash-predict", "model-notice", "batch-count",
             "theme-toggle", "image-dialog", "sidebar-backdrop", "viz-elements", "name-preview"} <= set(parser.ids)
     assert {"nav-explore", "section-explore", "sample-search", "sample-cards",
@@ -69,7 +70,7 @@ def test_workspace_renders_without_models(client):
         "/static/recipe-reference.js", "/static/transition-math.js", "/static/recipe-batch.js", "/static/weigh-review.js",
         "/static/transition-view.js", "/static/curve-comparison.js", "/static/curve-overlay.js", "/static/curve-compare-view.js",
         "/static/composition-trend.js", "/static/composition-trend-plot.js", "/static/composition-trend-view.js",
-        "/static/recipe-workflow.js", "/static/recipe-planner.js", "/static/app.js"]
+        "/static/recipe-workflow.js", "/static/recipe-planner.js", "/static/phase-hover.js", "/static/app.js"]
     assert "/static/curve-comparison.css" in [href.split("?")[0] for href in parser.stylesheets]
     for asset in parser.scripts + parser.stylesheets:
         assert client.get(asset).status_code == 200

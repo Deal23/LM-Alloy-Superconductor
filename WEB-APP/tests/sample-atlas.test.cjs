@@ -85,6 +85,17 @@ test('shortlist retains separate source rows across pages but transfers only new
   assert.equal(requests.length, 2); // no prediction or training request
 });
 
+test('atlas transfer counts a paired mass ratio as one entry and keeps the original draft', async () => {
+  const { $, open, pick, requests } = workspace(() => page([row(2, 'Sn')]));
+  await open(); pick(2);
+  const draft = Array(998).fill('Nb').join('；') + '\nGa：3， In：1';
+  $('batch-input').value = draft;
+  $('sample-to-batch').events.click();
+  assert.equal($('batch-input').value, draft + '\nSn');
+  assert.equal($('batch-count').textContent, '已输入 1000 条组成');
+  assert.equal(requests.length, 1);
+});
+
 test('the comparison board and its jump appear with a pick; removing the last row returns keyboard focus', async () => {
   const { $, open, pick, remove } = workspace(() => page([row(7, 'Ga')]));
   await open();

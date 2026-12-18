@@ -18,7 +18,7 @@ from joblib import load
 
 from app.config import config
 from utils import ELEMENT_MASS, parse_formula
-from utils.scope import parse_scoped_formula
+from utils.scope import parse_scoped_formula, parse_scoped_mass_ratio
 
 logger = logging.getLogger(__name__)
 
@@ -340,6 +340,7 @@ class ModelService:
 
     @classmethod
     def predict_formula(cls, formula: str, model_key: Optional[str] = None, project_root: Optional[str] = None) -> Dict[str, Any]:
+        """Predict Tc from a chemical formula or an explicitly written elemental mass ratio."""
         if model_key is not None and not valid_model_key(model_key):
             return {"error": "Invalid model key"}
         with cls._lock:
@@ -368,16 +369,24 @@ class ModelService:
         metrics = (_finite_metrics(entry["metrics"], key) if "metrics" in entry
                    else cls._load_metrics(model_dir, key, metadata))
 
-        # Parse formula
         custom = getattr(model, "lmsc_composition_scope_", metadata.get("composition_scope")) == "custom"
         encoding = getattr(model, "lmsc_feature_encoding_", metadata.get("feature_encoding"))
+        source: Dict[str, Any] = {"formula": formula}  # Keep the original input for history and batch rows.
         try:
-            fractions = parse_scoped_formula(formula, unrestricted=custom)
+            if isinstance(formula, str) and re.search(r"[:：=＝]", formula):
+                fractions = parse_scoped_mass_ratio(formula, unrestricted=custom)
+                source["input_basis"] = "mass_ratio"
+                # Mass parts determine atomic fractions, not the subscript scale of a legacy model.
+                if encoding != "atomic_fraction":
+                    raise ValueError("质量比预测需要使用原子分数编码的模型，请选择工作台新训练的模型，或改用原子化学式。")
+                source["atomic_fractions"] = fractions
+            else:
+                fractions = parse_scoped_formula(formula, unrestricted=custom)
         except ValueError as e:
-            return {"formula": formula, "error": str(e)}
+            return {**source, "error": str(e)}
         unsupported = sorted(fractions.keys() - set(features))
         if unsupported:
-            return {"formula": formula, "error": "化学式含有该模型训练特征之外的元素：" + ", ".join(unsupported)}
+            return {**source, "error": "配方含有该模型训练特征之外的元素：" + ", ".join(unsupported)}
         ratios = fractions if encoding == "atomic_fraction" else parse_formula(formula)
 
         if not ratios:
@@ -411,14 +420,14 @@ class ModelService:
         else:
             pred = predict_one(model)
         if not math.isfinite(pred) or (std is not None and not math.isfinite(std)):
-            return {"formula": formula, "error": "模型返回了非有限的预测值，无法报告 Tc。"}
+            return {**source, "error": "模型返回了非有限的预测值，无法报告 Tc。"}
 
         # Legacy predictors can use raw stoichiometry. Proximity always uses atomic fractions.
         query = np.array([fractions.get(e, 0.0) for e in features])
         proximity = cls._training_proximity(query, getattr(model, "lmsc_training_compositions_", None))
         reliability = cls._reliability(pred, std, proximity, metrics)
         return {
-            "formula": formula,
+            **source,
             "predicted_tc": round(pred, 2),
             "unit": "K",
             "model": cls.display_name(key, project_root),

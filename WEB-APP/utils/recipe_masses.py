@@ -1,4 +1,4 @@
-"""Molar masses (g/mol) for nominal recipe calculations, not legacy model encodings.
+"""Physical molar masses (g/mol) for weighing and mass-ratio inputs, not legacy model encodings.
 
 atomic_masses.csv is the repository's periodictable 2.1.0 snapshot from
 JMaterSci_2025_60/code/data/. Elements without a standard atomic weight use
